@@ -2,12 +2,29 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import sharp from 'sharp';
 import { once } from 'node:events';
-import { deleteGalleryItem, galleryThumbnails, saveGalleryItem } from './gallery.js';
+import { deleteGalleryItem, galleryThumbnails, listGallery, saveGalleryItem } from './gallery.js';
 
 const bytes = await sharp({ create: { width: 1200, height: 800, channels: 3, background: '#9275b0' } }).png().toBuffer();
 const input = { imageBase64: bytes.toString('base64'), style: '海报版', deleteToken: 'gallery-test-delete-token' };
 // Genuine two-frame GIF with red/blue frames and distinct 40/90ms delays.
 const animatedGif = Buffer.from('R0lGODlhAgABAIAAAExpcf8AACH/C05FVFNDQVBFMi4wAwEAAAAh+QQFBAAAACwAAAAAAgABAAACAkwKACH5BAUJAAAALAAAAAACAAEAgExpcQAA/wICTAoAOw==', 'base64');
+
+test('puzzle catalogues read every style but skip prompt/provider data without changing gallery pagination', async () => {
+  const calls = [];
+  const client = { from: (table) => {
+    assert.equal(table, 'gallery');
+    return { select: (fields) => ({ order: (field, options) => ({ range: async (start, end) => {
+      calls.push({ fields, field, options, start, end });
+      return { data: [], error: null };
+    } }) }) };
+  } };
+  await listGallery(200, 400, { puzzle: true, client });
+  await listGallery(60, 0, { client });
+  assert.equal(calls[0].fields, 'id, image_url, style, character_name, created_at');
+  assert.equal(calls[0].start, 400); assert.equal(calls[0].end, 599);
+  assert.equal(calls[0].field, 'created_at'); assert.deepEqual(calls[0].options, { ascending: false });
+  assert.equal(calls[1].fields, 'id, image_url, style, character_name, prompt, provider, created_at');
+});
 function storage({ uploadFailure, insertFailure } = {}) {
   const uploaded = [], removed = []; let saved;
   const bucket = { async upload(path, bytes, options) { uploaded.push({ path, bytes, options }); if (uploaded.length === 2 && uploadFailure) { if (uploadFailure === 'reject') throw new Error('network'); return { error: { message: 'storage unavailable' } }; } return { error: null }; },

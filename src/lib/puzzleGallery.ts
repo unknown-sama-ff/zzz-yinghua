@@ -11,7 +11,7 @@ export function eligiblePuzzleImages(rows: GalleryRow[]): GalleryRow[] {
 
 /** Read every page once, rather than limiting random draws to the newest gallery page. */
 export async function loadPuzzleGallery(
-  listPage: (options: { limit: number; offset: number }) => Promise<GalleryPage> = listGalleryPage,
+  listPage: (options: { limit: number; offset: number }) => Promise<GalleryPage> = (options) => listGalleryPage({ ...options, purpose: 'puzzle' }),
 ): Promise<GalleryRow[]> {
   const rows: GalleryRow[] = [];
   const ids = new Set<string>();
@@ -27,6 +27,29 @@ export async function loadPuzzleGallery(
   return eligiblePuzzleImages(rows);
 }
 
+/** Keep the last complete pool usable while an expired catalogue refreshes. */
+export function createPuzzleGalleryPool(load = loadPuzzleGallery, now = Date.now) {
+  let rows: GalleryRow[] | null = null;
+  let pending: Promise<GalleryRow[]> | null = null;
+  let loadedAt = 0;
+  let generation = 0;
+  return {
+    async get(): Promise<GalleryRow[]> {
+      if (!pending && (!rows || now() - loadedAt >= 120000)) {
+        const current = generation;
+        const task = Promise.resolve().then(() => load()).then((result) => {
+          if (generation === current) { rows = result; loadedAt = now(); }
+          return result;
+        }).finally(() => { if (pending === task) pending = null; });
+        pending = task;
+        void task.catch(() => {});
+      }
+      return rows ?? pending!;
+    },
+    invalidate() { generation++; rows = null; pending = null; },
+  };
+}
+
 /** An optional session history makes each image participate once before the pool repeats. */
 export function pickPuzzleImage(rows: GalleryRow[], currentUrl?: string, random = Math.random, seenUrls?: Set<string>): GalleryRow | null {
   const alternatives = rows.filter((row) => row.image_url !== currentUrl);
@@ -39,19 +62,43 @@ export function pickPuzzleImage(rows: GalleryRow[], currentUrl?: string, random 
 }
 
 export async function loadPuzzleImage(url: string): Promise<{ src: string; width: number; height: number }> {
-  const load = (src: string, timeout: number) => new Promise<{ src: string; width: number; height: number }>((resolve, reject) => {
-    const image = new Image();
-    const timer = window.setTimeout(() => done(false), timeout);
-    const done = (success: boolean) => {
-      window.clearTimeout(timer);
-      image.onload = image.onerror = null;
-      if (success && image.naturalWidth && image.naturalHeight) resolve({ src, width: image.naturalWidth, height: image.naturalHeight });
-      else { image.src = ''; reject(new Error('这张图片暂时无法加载，请换一张重试。')); }
+  return new Promise((resolve, reject) => {
+    const images: HTMLImageElement[] = [];
+    const timers: number[] = [];
+    let finished = false;
+    let proxyStarted = false;
+    let failed = 0;
+    const finish = (result?: { src: string; width: number; height: number }, winner?: HTMLImageElement) => {
+      if (finished) return;
+      finished = true;
+      for (const timer of timers) window.clearTimeout(timer);
+      for (const image of images) { image.onload = image.onerror = null; if (image !== winner) image.src = ''; }
+      if (result) resolve(result); else reject(new Error('这张图片暂时无法加载，请换一张重试。'));
     };
-    image.onload = () => done(true);
-    image.onerror = () => done(false);
-    image.src = src;
+    const startProxy = () => {
+      if (finished || proxyStarted) return;
+      proxyStarted = true;
+      load(galleryImageProxyUrl(url));
+    };
+    const load = (src: string) => {
+      if (finished) return;
+      const image = new Image();
+      images.push(image);
+      image.onload = () => {
+        if (image.naturalWidth && image.naturalHeight) finish({ src, width: image.naturalWidth, height: image.naturalHeight }, image);
+        else image.onerror?.(new Event('error'));
+      };
+      image.onerror = () => {
+        image.onload = image.onerror = null;
+        failed++;
+        if (!proxyStarted) startProxy();
+        if (failed === 2) finish();
+      };
+      image.src = src;
+    };
+    timers.push(window.setTimeout(() => finish(), 15000));
+    // Give a fast CDN a head start, but don't wait through a long failed connection.
+    timers.push(window.setTimeout(startProxy, 750));
+    load(url);
   });
-  try { return await load(url, 8000); }
-  catch { return load(galleryImageProxyUrl(url), 15000); }
 }

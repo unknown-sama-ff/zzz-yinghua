@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import { separateYinghuaTypography } from './typography.js';
 
 function dilateMatte(alpha, width, height, radius, threshold = 0) {
   const count = width * height;
@@ -378,21 +379,54 @@ function layerPixels(rgb, background, alpha) {
   return output;
 }
 
-export async function createLayerImages(image, mask, maskWidth, maskHeight, { depth, subjectChecks = [] } = {}) {
+function includePrintEdges(rgb, alpha, color, width, height) {
+  if (!color || !alpha.some(Boolean)) return;
+  const halo = dilateMatte(alpha, width, height, 2);
+  const underneath = fillBackground(rgb, halo, width, height);
+  for (let i = 0; i < alpha.length; i++) {
+    if (!halo[i] || alpha[i]) continue;
+    let projection = 0; let length = 0;
+    for (let c = 0; c < 3; c++) {
+      const ink = color[c] - underneath[i * 3 + c];
+      projection += ink * (rgb[i * 3 + c] - underneath[i * 3 + c]);
+      length += ink * ink;
+    }
+    const opacity = Math.max(0, Math.min(1, projection / (length || 1)));
+    const error = Math.max(...color.map((value, c) => Math.abs(rgb[i * 3 + c] - (value * opacity + underneath[i * 3 + c] * (1 - opacity)))));
+    if (opacity >= 0.03 && error <= 16) alpha[i] = Math.ceil(opacity * 255);
+  }
+}
+
+export async function createLayerImages(image, mask, maskWidth, maskHeight, { depth, subjectChecks = [], typography = false } = {}) {
   const { data: rgb, info } = await sharp(image, { limitInputPixels: 24_000_000 }).removeAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
   const { width, height } = info;
   const resized = await sharp(mask, { raw: { width: maskWidth, height: maskHeight, channels: 1 } }).resize(width, height, { kernel: 'lanczos3' }).greyscale().raw().toBuffer();
   const checks = await Promise.all(subjectChecks.map((check) => sharp(check, { raw: { width: maskWidth, height: maskHeight, channels: 1 } }).resize(width, height, { kernel: 'lanczos3' }).greyscale().raw().toBuffer()));
   refineSubjectBackground(resized, checks, width, height);
   removeSubjectReflection(resized, rgb, width, height);
+  const print = typography ? separateYinghuaTypography(rgb, width, height) : null;
+  if (print) {
+    includePrintEdges(rgb, print.foreground, print.color, width, height);
+    if (print.foreground.some(Boolean)) {
+      // Infer the hidden silhouette from nearby character/background, not from the ink
+      // which saliency can incorrectly attach to the character (or omit altogether).
+      const matteRgb = Buffer.alloc(resized.length * 3);
+      for (let i = 0; i < resized.length; i++) matteRgb.fill(resized[i], i * 3, i * 3 + 3);
+      const restored = fillBackground(matteRgb, print.foreground, width, height);
+      for (let i = 0; i < resized.length; i++) if (print.foreground[i]) resized[i] = restored[i * 3];
+    }
+  }
   const { subject: subjectAlpha, combined, coverage } = splitMatte(resized, width, height);
   if (coverage < 0.02 || coverage > 0.9) throw new Error('这张图片暂时无法可靠地分离主体');
   // Depth must never split limbs, clothing or disconnected details out of the saliency matte.
-  const foregroundAlpha = depth ? await depthForeground(depth, subjectAlpha, rgb, width, height) : Buffer.alloc(width * height);
+  const foregroundAlpha = print ? print.foreground : depth ? await depthForeground(depth, subjectAlpha, rgb, width, height) : Buffer.alloc(width * height);
   for (let i = 0; i < combined.length; i++) combined[i] = Math.max(subjectAlpha[i], foregroundAlpha[i]);
   const hasForeground = foregroundAlpha.some((value) => value > 128);
   const backgroundPixels = fillBackground(rgb, combined, width, height);
-  const subjectRgba = layerPixels(rgb, backgroundPixels, subjectAlpha);
+  // Restore colour under the front title too, so moving the title cannot leave
+  // a second printed copy baked onto the middle character layer.
+  const subjectPixels = print && hasForeground ? fillBackground(rgb, foregroundAlpha, width, height) : rgb;
+  const subjectRgba = layerPixels(subjectPixels, backgroundPixels, subjectAlpha);
   const underForeground = Buffer.from(backgroundPixels);
   for (let i = 0; i < combined.length; i++) {
     const opacity = subjectRgba[i * 4 + 3] / 255;

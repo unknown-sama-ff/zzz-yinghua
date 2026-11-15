@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { GALLERY_SAVED_EVENT, type GalleryRow } from '../lib/galleryClient';
 import { ROUTE_HASHES } from '../lib/navigation';
-import { loadPuzzleGallery, loadPuzzleImage, pickPuzzleImage } from '../lib/puzzleGallery';
+import { createPuzzleGalleryPool, loadPuzzleImage, pickPuzzleImage } from '../lib/puzzleGallery';
 import { centerPuzzleGroup, createPuzzleGroups, createPuzzlePieces, piecePosition, positionPuzzleGroup, PUZZLE_DIFFICULTIES, puzzleGrid, puzzleGroupGeometry, puzzleLayout, puzzlePiecePath, reflowPuzzleGroups, snapPuzzleGroup, type PuzzleDifficulty, type PuzzleGrid, type PuzzleGroup, type PuzzleLayout, type PuzzlePiece } from '../lib/puzzle';
 import { PuzzleReveal } from './PuzzleReveal';
 import { createPuzzleAudio, readPuzzleSoundPreference, writePuzzleSoundPreference } from '../lib/puzzleAudio';
@@ -42,7 +42,7 @@ export function PuzzlePanel({ active }: { active: boolean }) {
   const widthRef = useRef(width);
   const heightRef = useRef(height);
   const difficultyRef = useRef(difficulty);
-  const pool = useRef<{ rows: Promise<GalleryRow[]>; loadedAt: number } | null>(null);
+  const pool = useRef<ReturnType<typeof createPuzzleGalleryPool> | null>(null);
   const drawnImages = useRef(new Set<string>());
   const request = useRef(0);
   const z = useRef(100);
@@ -93,10 +93,8 @@ export function PuzzlePanel({ active }: { active: boolean }) {
     cancelLayerPrefetch();
     cancelDragFrame(); drag.current = null; setDragging(null); setSelected(null);
     try {
-      if (!pool.current || Date.now() - pool.current.loadedAt >= 120000) {
-        pool.current = { rows: loadPuzzleGallery(), loadedAt: Date.now() };
-      }
-      const rows = await pool.current.rows;
+      pool.current ??= createPuzzleGalleryPool();
+      const rows = await pool.current.get();
       if (current !== request.current) return;
       const row = pickPuzzleImage(rows, gameRef.current?.row.image_url, Math.random, drawnImages.current);
       if (!row) {
@@ -110,13 +108,13 @@ export function PuzzlePanel({ active }: { active: boolean }) {
       setShowGuide(false); z.current = 100;
       if (rows.length === 1) setNotice('图库目前只有一张图片；换一张会重新打乱这幅拼图。');
     } catch (err) {
-      if (current === request.current) { pool.current = null; setError(err instanceof Error ? err.message : '抽取图片失败，请重试。'); }
+      if (current === request.current) setError(err instanceof Error ? err.message : '抽取图片失败，请重试。');
     } finally { if (current === request.current) setLoading(false); }
   }, [commitGame, cancelDragFrame, cancelLayerPrefetch]);
 
   useEffect(() => {
     void draw();
-    const invalidate = () => { pool.current = null; };
+    const invalidate = () => { pool.current?.invalidate(); };
     window.addEventListener(GALLERY_SAVED_EVENT, invalidate);
     return () => { ++request.current; window.removeEventListener(GALLERY_SAVED_EVENT, invalidate); };
   }, [draw]);

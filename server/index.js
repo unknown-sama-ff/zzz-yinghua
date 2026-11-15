@@ -1169,7 +1169,7 @@ app.get('/api/gallery', rateLimit, async (req, res) => {
   const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 60));
   const offset = Math.max(0, Number(req.query.offset) || 0);
   try {
-    const rows = await listGallery(limit, offset);
+    const rows = await listGallery(limit, offset, { puzzle: req.query.purpose === 'puzzle' });
     // A full page implies there may be more; the client stops paging once a
     // short page comes back, so no extra count query is needed.
     return res.json({ ok: true, rows, hasMore: rows.length === limit });

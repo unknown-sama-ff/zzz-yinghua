@@ -6,15 +6,15 @@ import { prepareModelInput, cropPrediction, MODEL_SIZE } from './input.js';
 import { inferRelativeDepth } from './depth.js';
 import { inferenceOptions } from './runtime.js';
 
-const [modelPath, depthModelPath, inputPath, outputDir] = process.argv.slice(2);
+const [modelPath, depthModelPath, inputPath, outputDir, imageStyle] = process.argv.slice(2);
 process.on('disconnect', () => process.exit(1));
 const sessions = new Map();
 let busy = false;
 
-async function processImage(input, output) {
+async function processImage(input, output, typography = false) {
   const started = Date.now();
   const cpuStarted = process.cpuUsage();
-  const warm = sessions.size === 2;
+  const warm = sessions.has(modelPath) && (typography || sessions.has(depthModelPath));
   let modelLoadMs = 0;
   async function getSession(file) {
     if (!sessions.has(file)) {
@@ -46,10 +46,11 @@ async function processImage(input, output) {
   }
   const segmentationMs = Date.now() - segmentationStarted;
   const depthStarted = Date.now();
-  const depth = await inferRelativeDepth(image, depthModelPath, await getSession(depthModelPath));
+  // Flat print has no dependable geometric depth; this mode uses its actual ink contours.
+  const depth = typography ? undefined : await inferRelativeDepth(image, depthModelPath, await getSession(depthModelPath));
   const depthMs = Date.now() - depthStarted;
   const layersStarted = Date.now();
-  const layers = await createLayerImages(image, segmentation.mask, segmentation.width, segmentation.height, { depth, subjectChecks });
+  const layers = await createLayerImages(image, segmentation.mask, segmentation.width, segmentation.height, { depth, subjectChecks, typography });
   await Promise.all([
     fs.writeFile(path.join(output, 'foreground.webp'), layers.foreground),
     fs.writeFile(path.join(output, 'subject.webp'), layers.subject),
@@ -75,7 +76,7 @@ async function processImage(input, output) {
 // Keep the original four-argument entry point usable for local model checks.
 if (inputPath && outputDir) {
   try {
-    await processImage(inputPath, outputDir);
+    await processImage(inputPath, outputDir, imageStyle === 'typography');
     await Promise.all([...sessions.values()].map((session) => session.release()));
     process.exit(0);
   } catch (error) {
@@ -89,7 +90,7 @@ if (inputPath && outputDir) {
     }
     busy = true;
     try {
-      const metrics = await processImage(message.input, message.output);
+      const metrics = await processImage(message.input, message.output, message.typography === true);
       busy = false;
       process.send({ id: message.id, ok: true, metrics });
     } catch (error) {

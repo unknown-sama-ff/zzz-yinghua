@@ -24,7 +24,7 @@ async function fixturePool(t, settings = {}) {
         process.send({ id: task.id, ok: false, error: 'fixture failure' });
         return;
       }
-      const metrics = { workerPid: process.pid, warm: count++ > 0 };
+      const metrics = { workerPid: process.pid, warm: count++ > 0, typography: task.typography };
       setTimeout(() => process.send({ id: task.id, ok: true, metrics }), task.input === 'slow' ? 80 : 0);
     });
   `);
@@ -57,6 +57,10 @@ test('a warm child handles subsequent images and at most two children run', asyn
   const second = await pool.run(task());
   assert.equal(second.workerPid, first.workerPid);
   assert.equal(second.warm, true);
+  const print = await pool.run({ ...task(), typography: true });
+  assert.equal(print.typography, true);
+  assert.equal(print.workerPid, first.workerPid);
+  assert.equal((await pool.run(task())).typography, false, 'print mode does not leak into the next photo');
   const one = pool.run(task('slow'));
   const two = pool.run(task('slow'));
   await assert.rejects(() => pool.run(task()), /已满/);

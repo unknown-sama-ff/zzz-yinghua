@@ -70,7 +70,7 @@ export function createLayerWorkerPool({
     hasIdleWorker() {
       return [...workers].some((worker) => worker.warm && !worker.task && !worker.stopping);
     },
-    async run({ model, depthModel, input, output }) {
+    async run({ model, depthModel, input, output, typography = false }) {
       if (closed) throw new Error('分层服务已关闭');
       let worker = [...workers].find((entry) => !entry.task && !entry.stopping && entry.model === model && entry.depthModel === depthModel);
       if (!worker) {
@@ -87,7 +87,7 @@ export function createLayerWorkerPool({
         const id = ++nextId;
         const timer = setTimeout(() => stop(worker, new Error('分层处理超时')), timeoutMs);
         worker.task = { id, resolve, reject, timer };
-        worker.child.send({ id, input, output }, (error) => { if (error) stop(worker, error); });
+        worker.child.send({ id, input, output, typography }, (error) => { if (error) stop(worker, error); });
       });
     },
     async close() {

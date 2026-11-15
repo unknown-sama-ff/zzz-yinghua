@@ -6,11 +6,13 @@ import { assertSafeUrl, fetchBufferLimited } from '../http.js';
 import { ensureParallaxModel, ensureParallaxDepthModel } from './model.js';
 import { createLayerWorkerPool } from './pool.js';
 import { boundedInteger, resolveParallaxCacheDir } from './runtime.js';
+import { usesYinghuaTypography } from './typography.js';
 
 export class ParallaxError extends Error {
   constructor(message, status = 503) { super(message); this.status = status; }
 }
 const VERSION = 'anime-subject-consistency-reflection-v7';
+const TYPOGRAPHY_VERSION = 'yinghua-print-layers-v1';
 const ASSETS = ['background.webp', 'subject.webp', 'foreground.webp'];
 export const VALID_KEY = /^[a-f0-9]{64}$/;
 
@@ -68,7 +70,7 @@ export function createParallaxService({
         continue;
       }
       const queueMs = Date.now() - task.enqueuedAt;
-      const running = build(task.key, task.url).then(({ result, metrics }) => {
+      const running = build(task.key, task.url, task.typography).then(({ result, metrics }) => {
         report({ ...metrics, cacheHit: false, queueMs, totalMs: Date.now() - task.requestedAt });
         task.resolve(result);
       }, (error) => {
@@ -119,7 +121,7 @@ export function createParallaxService({
       await removeOwnedDirectory(entry.directory, layerRoot); total -= entry.bytes; count--;
     }
   }
-  async function build(key, url) {
+  async function build(key, url, typography) {
     const buffer = await loadImage(url);
     let normalized;
     try {
@@ -135,7 +137,7 @@ export function createParallaxService({
     try {
       const input = path.join(work, 'input.png');
       await fs.writeFile(input, normalized);
-      const metrics = await executeWorker({ model, depthModel, input, output: work });
+      const metrics = await executeWorker({ model, depthModel, input, output: work, typography });
       const result = await readPrepared(work, key);
       if (!result) throw new Error('分层结果不完整');
       await fs.unlink(input);
@@ -162,7 +164,8 @@ export function createParallaxService({
       if (!valid) throw new ParallaxError('无效的图库作品', 400);
       const row = await lookupImage(id);
       if (!row || typeof row.image_url !== 'string' || !row.image_url.trim()) throw new ParallaxError('未找到可分层的图库作品', 404);
-      const key = crypto.createHash('sha256').update(VERSION + row.image_url).digest('hex');
+      const typography = usesYinghuaTypography(row.style);
+      const key = crypto.createHash('sha256').update((typography ? TYPOGRAPHY_VERSION : VERSION) + row.image_url).digest('hex');
       const hit = await cached(key);
       if (hit) {
         report({ cacheHit: true, queueMs: 0, totalMs: Date.now() - requestedAt });
@@ -173,7 +176,7 @@ export function createParallaxService({
       if (pending.size >= pendingLimit) throw new ParallaxError('分层任务较多，请稍后重试', 429);
       let task;
       const job = new Promise((resolve, reject) => {
-        task = { key, url: row.image_url, enqueuedAt: Date.now(), requestedAt, resolve, reject };
+        task = { key, url: row.image_url, typography, enqueuedAt: Date.now(), requestedAt, resolve, reject };
       });
       const tracked = job.finally(() => pending.delete(key));
       pending.set(key, tracked);

@@ -397,6 +397,28 @@ test('all gallery styles can be layered while invalid ids and missing images sti
   assert.equal(loaded, 5, 'invalid gallery rows never reach image loading');
 });
 
+test('yinghua print mode reaches the worker and uses a distinct cache for the same URL', async (t) => {
+  let style = '海报版';
+  let depthCalls = 0;
+  const tasks = [];
+  const settings = await options(t, {
+    lookupImage: async () => ({ image_url: 'https://example.com/same.webp', style }),
+    getDepthModel: async () => { depthCalls++; return 'fixture-depth-model'; },
+  });
+  const write = settings.runWorker;
+  settings.runWorker = async (args) => { tasks.push(args); await write(args); };
+  const service = createParallaxService(settings);
+  const ordinary = await service.prepare(1);
+  for (style of ['影画合成', '零命 · 单色调深色剪影', '三命 · 暗色背景 / 亮色主角', '六命 · 全彩 / 肤色高光']) {
+    const print = await service.prepare(1);
+    assert.notEqual(print.key, ordinary.key);
+  }
+  assert.equal(tasks.length, 2, 'all print variants reuse the same corrected result');
+  assert.deepEqual(tasks.map(({ typography }) => typography), [false, true]);
+  assert.equal(depthCalls, 2);
+  assert.equal(tasks[1].depthModel, tasks[0].depthModel, 'mixed image styles can reuse the same warm worker');
+});
+
 test('gallery GIF images can be loaded and layer preparation uses their first frame', async (t) => {
   const gif = await sharp(Buffer.concat([pixels, Buffer.alloc(pixels.length, 18)]), {
     raw: { width, height: height * 2, channels: 3, pageHeight: height },

@@ -53,13 +53,13 @@ export const GALLERY_SAVED_EVENT = 'yinghua:gallery-saved';
  * talks to this origin — and the abort timeout guarantees a decidable outcome.
  */
 export async function listGalleryPage(
-  { limit = GALLERY_PAGE_SIZE, offset = 0 }: { limit?: number; offset?: number } = {},
+  { limit = GALLERY_PAGE_SIZE, offset = 0, purpose }: { limit?: number; offset?: number; purpose?: 'puzzle' } = {},
 ): Promise<GalleryPage> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), GALLERY_FETCH_TIMEOUT_MS);
   let response: Response;
   try {
-    response = await fetch(`${API_BASE}/gallery?limit=${limit}&offset=${offset}`, {
+    response = await fetch(`${API_BASE}/gallery?limit=${limit}&offset=${offset}${purpose === 'puzzle' ? '&purpose=puzzle' : ''}`, {
       signal: controller.signal,
     });
   } catch (err) {
@@ -81,7 +81,7 @@ export async function listGalleryPage(
   if (!response.ok || !data.ok || !Array.isArray(data.rows)) {
     throw new Error(data.message || '加载画廊失败');
   }
-  return { rows: data.rows, hasMore: Boolean(data.hasMore) };
+  return { rows: purpose === 'puzzle' ? data.rows.map((row) => ({ ...row, prompt: row.prompt ?? '', provider: row.provider ?? '' })) : data.rows, hasMore: Boolean(data.hasMore) };
 }
 
 /** Route an image through our backend — used only when the direct load fails. */

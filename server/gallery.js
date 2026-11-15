@@ -144,11 +144,11 @@ export async function saveGalleryItem({ imageBase64, style, characterName, promp
  * read through this proxy — browsers in some regions can't reach *.supabase.co
  * reliably, and mini program request domains can't whitelist it at all.
  */
-export async function listGallery(limit = 20, offset = 0) {
-  const supabase = await db();
+export async function listGallery(limit = 20, offset = 0, { puzzle = false, client } = {}) {
+  const supabase = client ?? await db();
   const result = await supabase
     .from('gallery')
-    .select('id, image_url, style, character_name, prompt, provider, created_at')
+    .select(puzzle ? 'id, image_url, style, character_name, created_at' : 'id, image_url, style, character_name, prompt, provider, created_at')
     .order('created_at', { ascending: false })
     .range(offset, offset + limit - 1);
   const rows = ensureOk(result, '查询画廊失败');
