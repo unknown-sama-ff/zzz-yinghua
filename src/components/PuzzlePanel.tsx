@@ -2,10 +2,11 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type Keyboard
 import { GALLERY_SAVED_EVENT, type GalleryRow } from '../lib/galleryClient';
 import { ROUTE_HASHES } from '../lib/navigation';
 import { createPuzzleGalleryPool, loadPuzzleImage, pickPuzzleImage } from '../lib/puzzleGallery';
-import { centerPuzzleGroup, createPuzzleGroups, createPuzzlePieces, piecePosition, positionPuzzleGroup, PUZZLE_DIFFICULTIES, puzzleGrid, puzzleGroupGeometry, puzzleLayout, puzzlePiecePath, reflowPuzzleGroups, snapPuzzleGroup, type PuzzleDifficulty, type PuzzleGrid, type PuzzleGroup, type PuzzleLayout, type PuzzlePiece } from '../lib/puzzle';
+import { centerPuzzleGroup, createPuzzleGroups, createPuzzlePieces, piecePosition, positionPuzzleGroup, PUZZLE_DIFFICULTIES, puzzleGrid, puzzleGroupGeometry, puzzleLayout, puzzlePiecePath, reflowPuzzleGroups, shuffleSwapPuzzle, snapPuzzleGroup, swapPuzzleGrid, type PuzzleDifficulty, type PuzzleGrid, type PuzzleGroup, type PuzzleLayout, type PuzzlePiece } from '../lib/puzzle';
 import { PuzzleReveal } from './PuzzleReveal';
 import { createPuzzleAudio, readPuzzleSoundPreference, writePuzzleSoundPreference } from '../lib/puzzleAudio';
 import { getPuzzleLayers } from '../lib/puzzleLayers';
+import { SwapPuzzleBoard } from './SwapPuzzleBoard';
 
 interface Game {
   row: GalleryRow; src: string; width: number; height: number; layoutWidth: number; layoutHeight: number; roundId: string;
@@ -21,8 +22,20 @@ function freshGame(row: GalleryRow, image: { src: string; width: number; height:
   return { row, ...image, roundId: crypto.randomUUID(), layoutWidth: width, layoutHeight: height, grid, pieces, groups: createPuzzleGroups(pieces, layout) };
 }
 
+function freshSwapRound(image: { width: number; height: number }) {
+  const grid = swapPuzzleGrid(image.width, image.height);
+  return { id: crypto.randomUUID(), grid, tiles: shuffleSwapPuzzle(grid) };
+}
+
+function swapImageSize(matWidth: number, matHeight: number, ratio: number) {
+  const width = Math.min(Math.max(1, matWidth - 36), Math.max(1, matHeight - 36) * ratio, 760, 620 * ratio);
+  return { width, height: width / ratio };
+}
+
 export function PuzzlePanel({ active }: { active: boolean }) {
   const [game, setGame] = useState<Game | null>(null);
+  const [swapMode, setSwapMode] = useState(false);
+  const [swapRound, setSwapRound] = useState<ReturnType<typeof freshSwapRound> | null>(null);
   const [difficulty, setDifficulty] = useState<PuzzleDifficulty>('easy');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -57,9 +70,16 @@ export function PuzzlePanel({ active }: { active: boolean }) {
   const layoutRef = useRef<PuzzleLayout | null>(layout);
   layoutRef.current = layout;
   const complete = game?.groups.length === 1;
-  const showcase = Boolean(game && showcaseRound === game.roundId);
-  const connections = game ? game.pieces.length - game.groups.length : 0;
-  const maxConnections = Math.max(1, (game?.pieces.length ?? 2) - 1);
+  const fixedTiles = swapRound?.tiles.filter((tile, index) => tile === index).length ?? 0;
+  const swapComplete = Boolean(swapRound && fixedTiles === swapRound.tiles.length);
+  const finished = swapMode ? swapComplete : complete;
+  const revealRoundId = swapMode ? swapRound?.id : game?.roundId;
+  const showcase = revealRoundId === showcaseRound;
+  const swapSize = swapMode && game ? swapImageSize(width, height, game.width / game.height) : null;
+  const revealSize = swapMode ? swapSize : layout?.image;
+  const currentGrid = swapMode ? swapRound?.grid : game?.grid;
+  const progress = swapMode ? fixedTiles : game ? game.pieces.length - game.groups.length : 0;
+  const maxProgress = Math.max(1, swapMode ? (swapRound?.tiles.length ?? 0) : (game?.pieces.length ?? 0) - 1);
   const membership = useMemo(() => {
     const result = new Map<number, PuzzleGroup>();
     for (const group of game?.groups ?? []) for (const id of group.pieceIds) result.set(id, group);
@@ -105,6 +125,7 @@ export function PuzzlePanel({ active }: { active: boolean }) {
       const image = await loadPuzzleImage(row.image_url);
       if (current !== request.current) return;
       commitGame(freshGame(row, image, difficultyRef.current, widthRef.current, heightRef.current));
+      setSwapRound(freshSwapRound(image));
       setShowGuide(false); z.current = 100;
       if (rows.length === 1) setNotice('图库目前只有一张图片；换一张会重新打乱这幅拼图。');
     } catch (err) {
@@ -153,13 +174,16 @@ export function PuzzlePanel({ active }: { active: boolean }) {
   }, [active, cancelDragFrame]);
 
   useEffect(() => {
+    if (swapMode) return;
+    const element = mat.current;
+    if (!element || Math.abs(element.clientWidth - width) > 1 || Math.abs(element.clientHeight - height) > 1) return;
     cancelDragFrame(); drag.current = null; setDragging(null); setSnapping(null);
     const previous = gameRef.current;
     if (!previous || previous.layoutWidth === width && previous.layoutHeight === height) return;
     const nextLayout = puzzleLayout(width, previous.width, previous.height, previous.grid, height);
     const reflowed = reflowPuzzleGroups(previous.groups, previous.pieces, nextLayout);
     commitGame({ ...previous, layoutWidth: width, layoutHeight: height, groups: reflowed.groups });
-  }, [width, height, commitGame, cancelDragFrame]);
+  }, [width, height, swapMode, commitGame, cancelDragFrame]);
 
   useEffect(() => {
     if (!snapping) return;
@@ -267,10 +291,28 @@ export function PuzzlePanel({ active }: { active: boolean }) {
   };
 
   const restart = (level = difficulty) => {
+    const previous = gameRef.current;
+    if (swapMode) {
+      if (previous) setSwapRound(freshSwapRound(previous));
+      setShowGuide(false); setNotice('');
+      return;
+    }
     difficultyRef.current = level; setDifficulty(level);
     cancelDragFrame(); drag.current = null; setDragging(null); setSelected(null); setNotice(''); setSnapping(null); z.current = 100;
-    const previous = gameRef.current;
     if (previous) commitGame(freshGame(previous.row, previous, level, widthRef.current, heightRef.current));
+  };
+
+  const changeType = (next: boolean) => {
+    if (next === swapMode) return;
+    cancelDragFrame(); drag.current = null; setDragging(null); setSelected(null); setSnapping(null);
+    setShowGuide(false); setNotice(''); setShowcaseRound(null);
+    setSwapMode(next);
+  };
+
+  const swapTiles = (tiles: number[], matched: boolean) => {
+    setSwapRound((round) => round && { ...round, tiles });
+    if (game) prefetchLayers(game.row.id);
+    if (matched) audio.current?.play(tiles.every((tile, index) => tile === index) ? 'complete' : 'snap');
   };
 
   return <div ref={page} className='puzzle-page'>
@@ -279,7 +321,14 @@ export function PuzzlePanel({ active }: { active: boolean }) {
       <a href={ROUTE_HASHES.gallery} className='studio-text-link'>图片来自画廊 <span aria-hidden='true'>↗</span></a>
     </header>
     <div className='puzzle-toolbar'>
-      <fieldset className='puzzle-levels' disabled={loading}><legend>拼图难度</legend>{PUZZLE_DIFFICULTIES.map((level) => <button key={level.id} type='button' aria-pressed={difficulty === level.id} onClick={() => restart(level.id)}>{level.label}<small>{level.pieceLabel}</small></button>)}</fieldset>
+      <div className='puzzle-options'>
+        <fieldset className='puzzle-types'>
+          <legend className='sr-only'>拼图类型</legend>
+          <button type='button' aria-pressed={!swapMode} onClick={() => changeType(false)}>经典拼图</button>
+          <button type='button' aria-pressed={swapMode} onClick={() => changeType(true)}>zzz风格拼图</button>
+        </fieldset>
+        {!swapMode && <fieldset className='puzzle-levels' disabled={loading}><legend>拼图难度</legend>{PUZZLE_DIFFICULTIES.map((level) => <button key={level.id} type='button' aria-pressed={difficulty === level.id} onClick={() => restart(level.id)}>{level.label}<small>{level.pieceLabel}</small></button>)}</fieldset>}
+      </div>
       <div className='puzzle-tools'>
         <button type='button' className='puzzle-tool' aria-label='拼图声效' aria-pressed={soundEnabled} title='轻柔的拼接与完成声效' onClick={() => { const next = !soundEnabled; setSoundEnabled(next); writePuzzleSoundPreference(next); audio.current?.setEnabled(next && active); if (next) audio.current?.unlock(); }}>声效：{soundEnabled ? '开' : '关'}</button>
         <button type='button' className='puzzle-tool' disabled={!game || loading} aria-pressed={showGuide} onClick={() => setShowGuide((show) => !show)}>{showGuide ? '隐藏原图' : '查看原图'}</button>
@@ -289,15 +338,22 @@ export function PuzzlePanel({ active }: { active: boolean }) {
     </div>
     {error && <div className='puzzle-feedback' role='alert'><p>{error}</p><button type='button' onClick={() => void draw()} disabled={loading}>重新抽取</button></div>}
     <div className='puzzle-game-meta'>
-      <span>{game ? `${game.row.style || '图库作品'}${game.row.character_name ? ' / ' + game.row.character_name : ''} · ${game.grid.columns} 列 × ${game.grid.rows} 行 · 共 ${game.pieces.length} 块` : '随机抽取画廊全部图片'}</span>
-      <strong aria-live='polite'>{game ? `还剩 ${game.groups.length} 组` : ''}</strong>
+      <span>{game && currentGrid ? `${game.row.style || '图库作品'}${game.row.character_name ? ' / ' + game.row.character_name : ''} · ${currentGrid.columns} 列 × ${currentGrid.rows} 行 · 共 ${currentGrid.columns * currentGrid.rows} 块` : '随机抽取画廊全部图片'}</span>
+      <strong aria-live='polite'>{game && (swapMode ? `已归位 ${fixedTiles} / ${maxProgress}` : `还剩 ${game.groups.length} 组`)}</strong>
     </div>
-    <div className='puzzle-progress' role='progressbar' aria-label='拼图完成度' aria-valuenow={connections} aria-valuemin={0} aria-valuemax={maxConnections}><span style={{ width: `${connections / maxConnections * 100}%` }} /></div>
-    {showGuide && game && <figure className='puzzle-reference'><img src={game.src} alt='拼图原图提示' draggable={false} /><figcaption>原图参考 · 可以在桌面任意位置拼接</figcaption></figure>}
-    <p id='puzzle-help' className='puzzle-help' title='键盘可用方向键移动，Shift 加方向键微调'>拖动碎片，松开吸附；拼好的部分可以整组移动，完成后自动进入视差展示。<span className='sr-only'>键盘可用方向键移动，Shift 加方向键微调。</span></p>
-    <p className='puzzle-status' role='status'>{complete ? showcase ? '拼好了！移动鼠标查看视差，左键翻页切换效果，也可以切回原画 2D。' : '拼好了！画面正在归中，即将开启视差展示。' : notice || (loading ? '正在从图库抽取图片…' : '自由拼接，没有固定落点。站内切换页面会保留进度，生图任务继续运行。')}</p>
-    <div ref={mat} className='puzzle-mat' data-complete={complete} data-showcase={showcase} data-group-count={game?.groups.length} aria-label='拼图区域' aria-describedby='puzzle-help' aria-busy={loading}>
-      {game && layout ? <>
+    <div className='puzzle-progress' role='progressbar' aria-label='拼图完成度' aria-valuenow={progress} aria-valuemin={0} aria-valuemax={maxProgress}><span style={{ width: `${progress / maxProgress * 100}%` }} /></div>
+    {showGuide && game && (!swapMode || finished) && <figure className='puzzle-reference'><img src={game.src} alt='拼图原图提示' draggable={false} /><figcaption>{swapMode ? '原图参考' : '原图参考 · 可以在桌面任意位置拼接'}</figcaption></figure>}
+    {swapMode
+      ? <p id='puzzle-help' className='puzzle-help'>拖动碎片，或依次点选两格来交换。归位后锁定，拼完可切换视差效果。</p>
+      : <p id='puzzle-help' className='puzzle-help' title='键盘可用方向键移动，Shift 加方向键微调'>拖动碎片，松开吸附；拼好的部分可以整组移动，完成后自动进入视差展示。<span className='sr-only'>键盘可用方向键移动，Shift 加方向键微调。</span></p>}
+    <p className={swapMode ? 'puzzle-status puzzle-swap-status' : 'puzzle-status'} role='status'>{finished
+      ? swapMode ? (showcase ? '拼好了！' : '拼好了！正在开启视差展示。') : showcase ? '拼好了！移动鼠标查看视差，左键翻页切换效果，也可以切回原画 2D。' : '拼好了！画面正在归中，即将开启视差展示。'
+      : notice || (loading ? '正在从图库抽取图片…' : swapMode ? '' : '自由拼接，没有固定落点。站内切换页面会保留进度，生图任务继续运行。')}</p>
+    <div ref={mat} className='puzzle-mat' data-type={swapMode ? 'zzz' : 'classic'} data-complete={finished} data-showcase={showcase} data-group-count={swapMode ? undefined : game?.groups.length} aria-label='拼图区域' aria-describedby='puzzle-help' aria-busy={loading}>
+      {game && swapRound && swapSize ? <SwapPuzzleBoard key={swapRound.id} src={game.src} width={swapSize.width} height={swapSize.height}
+        grid={swapRound.grid} tiles={swapRound.tiles} complete={swapComplete} showcase={showcase} preview={showGuide} disabled={loading || !active}
+        onChange={swapTiles} onInteract={() => audio.current?.unlock()} /> :
+      game && layout ? <>
         {game.pieces.map((piece) => {
           const group = membership.get(piece.id)!;
           const position = piecePosition(piece, group, game.pieces, layout);
@@ -320,8 +376,10 @@ export function PuzzlePanel({ active }: { active: boolean }) {
           </button>;
         })}
         {snapping && <span key={snapping.key} className='puzzle-snap-burst' aria-hidden='true' style={{ left: snapping.point.x, top: snapping.point.y }} />}
-        {complete && <PuzzleReveal key={game.roundId} src={game.src} galleryId={game.row.id} width={layout.image.width} height={layout.image.height} matWidth={layout.width} matHeight={layout.height} roundId={game.roundId} active={active} disabled={loading} onReady={revealReady} />}
       </> : <div className='puzzle-empty'><span aria-hidden='true'>◇</span><p>{loading ? '把美图变成一桌拼图…' : '保存喜欢的作品，就能在这里拼起来。'}</p>{!loading && <a href={ROUTE_HASHES.gallery} className='studio-text-link'>去画廊看看 ↗</a>}</div>}
+      {finished && game && revealRoundId && revealSize && <PuzzleReveal key={`reveal-${revealRoundId}`} src={game.src} galleryId={game.row.id}
+        width={revealSize.width} height={revealSize.height} matWidth={swapMode ? width : layout?.width ?? width} matHeight={swapMode ? height : layout?.height ?? height}
+        roundId={revealRoundId} active={active} disabled={loading} onReady={revealReady} />}
     </div>
   </div>;
 }

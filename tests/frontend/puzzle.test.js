@@ -2,13 +2,31 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadFrontend } from './loadFrontend.js';
 
-const { PUZZLE_DIFFICULTIES, puzzleGrid, puzzleLayout, createPuzzlePieces, createPuzzleGroups, centerPuzzleGroup, piecePosition, positionPuzzleGroup, puzzleGroupGeometry, puzzleGroupBounds, reflowPuzzleGroups, snapPuzzleGroup, puzzlePiecePath, eligiblePuzzleImages, pickPuzzleImage, loadPuzzleGallery } = await loadFrontend(`
+const { PUZZLE_DIFFICULTIES, puzzleGrid, puzzleLayout, createPuzzlePieces, createPuzzleGroups, centerPuzzleGroup, piecePosition, positionPuzzleGroup, puzzleGroupGeometry, puzzleGroupBounds, reflowPuzzleGroups, snapPuzzleGroup, puzzlePiecePath, swapPuzzleGrid, shuffleSwapPuzzle, eligiblePuzzleImages, pickPuzzleImage, loadPuzzleGallery } = await loadFrontend(`
   export * from './src/lib/puzzle';
   export * from './src/lib/puzzleGallery';
 `);
 
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 0.00001, `${actual} != ${expected}`);
 const group = (id, pieceIds, x, y) => ({ id, pieceIds, x, y, z: id + 1 });
+
+test('swap puzzles adapt to the photo orientation and shuffle every slot once', () => {
+  const cases = [
+    { width: 1080, height: 1024, rows: 3, columns: 3 },
+    { width: 1024, height: 1536, rows: 4, columns: 3 },
+    { width: 1536, height: 1024, rows: 3, columns: 4 },
+    { width: 1920, height: 1080, rows: 3, columns: 5 },
+    { width: 640, height: 2560, rows: 6, columns: 3 },
+  ];
+  for (const { width, height, rows, columns } of cases) {
+    const grid = swapPuzzleGrid(width, height);
+    assert.deepEqual(grid, { rows, columns });
+    const tiles = shuffleSwapPuzzle(grid, () => 0.37);
+    assert.equal(tiles.length, rows * columns);
+    assert.equal(new Set(tiles).size, tiles.length);
+    assert.ok(tiles.every((tile, index) => tile >= 0 && tile < tiles.length && tile !== index));
+  }
+});
 
 test('adaptive grids preserve original aspect ratios and scatter every piece inside the free mat', () => {
   assert.deepEqual(puzzleGrid(1536, 1024, 'easy'), { rows: 3, columns: 4, difficulty: 'easy' });

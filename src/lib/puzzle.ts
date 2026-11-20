@@ -7,6 +7,23 @@ export const PUZZLE_DIFFICULTIES = [
 export type PuzzleDifficulty = typeof PUZZLE_DIFFICULTIES[number]['id'];
 export interface PuzzleGrid { rows: number; columns: number; difficulty?: PuzzleDifficulty }
 
+export function swapPuzzleGrid(width: number, height: number): PuzzleGrid {
+  const shortSide = 3;
+  const aspect = Math.max(width, height) / Math.min(width, height);
+  const longSide = Math.min(6, Math.ceil(shortSide * aspect - 0.5));
+  return width >= height ? { rows: shortSide, columns: longSide } : { rows: longSide, columns: shortSide };
+}
+
+export function shuffleSwapPuzzle({ rows, columns }: PuzzleGrid, random = Math.random): number[] {
+  const tiles = Array.from({ length: rows * columns }, (_, index) => index);
+  // A Sattolo shuffle leaves every tile out of place and always ends.
+  for (let index = tiles.length - 1; index > 0; index--) {
+    const other = Math.floor(random() * index);
+    [tiles[index], tiles[other]] = [tiles[other], tiles[index]];
+  }
+  return tiles;
+}
+
 function targetPieceSize(width: number, height: number, size: number): number {
   return size * Math.min(1, width / 560, height / 400);
 }
