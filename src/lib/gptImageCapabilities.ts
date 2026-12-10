@@ -1,27 +1,12 @@
 import type { GptImageQuality, ProviderName } from '../types';
 import { API_BASE } from './apiBase';
+import { isGptImageQuality, maxInputImagesForGptModel } from '../../shared/gptImageModels.js';
+
+export { gptImageQualityOptionsForModel, supportsGptImageGif, supportsGptImageTransparency, isGptImageQuality } from '../../shared/gptImageModels.js';
 
 export const GPT_IMAGE_QUALITY_LABELS: Record<GptImageQuality, string> = {
   auto: '自动', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高',
 };
-const BASE_QUALITIES: readonly GptImageQuality[] = ['auto', 'low', 'medium', 'high'];
-const EXTENDED_QUALITIES: readonly GptImageQuality[] = [...BASE_QUALITIES, 'xhigh', 'max'];
-const EXTENDED_QUALITY_MODELS = new Set(['gpt-image-2.5', 'gpt-image-2.5-sunburst', 'gpt-image-2.5-flare']);
-
-export function gptImageQualityOptionsForModel(model?: string): readonly GptImageQuality[] {
-  const normalized = normalizeModel(model);
-  return EXTENDED_QUALITY_MODELS.has(normalized) || supportsGptImageGif(normalized)
-    ? EXTENDED_QUALITIES : BASE_QUALITIES;
-}
-
-export function supportsGptImageGif(model?: string): boolean {
-  return /^gpt-image-2\.6(?:-|$)/.test(normalizeModel(model));
-}
-
-export function isGptImageQuality(value: unknown): value is GptImageQuality {
-  return typeof value === 'string' && EXTENDED_QUALITIES.some((quality) => quality === value);
-}
-
 /** Only public quality options are fetched; credentials never leave the server. */
 export async function fetchPresetImageCapabilities(): Promise<{ qualityOptions: GptImageQuality[]; gifSupported: boolean; maxInputImages: number; transparencySupported: boolean }> {
   const controller = new AbortController();
@@ -48,24 +33,8 @@ export async function fetchPresetImageCapabilities(): Promise<{ qualityOptions: 
   }
 }
 
-export async function fetchPresetImageQualityOptions(): Promise<GptImageQuality[]> {
-  return (await fetchPresetImageCapabilities()).qualityOptions;
-}
-
-const KNOWN_GPT_IMAGE_MODEL = /^gpt-image-(?:1(?:\.5|-mini)?|2|2\.[56](?:-sunburst|-flare)?)(?:-\d{4}-\d{2}-\d{2})?$/;
-const TRANSPARENT_GPT_IMAGE_MODEL = /^gpt-image-(?:1(?:\.5|-mini)?|2|2\.[56]-(?:sunburst|flare))(?:-\d{4}-\d{2}-\d{2})?$/;
-
-export function supportsGptImageTransparency(model?: string): boolean {
-  return TRANSPARENT_GPT_IMAGE_MODEL.test(normalizeModel(model));
-}
-
-function normalizeModel(model?: string): string {
-  return model?.trim().toLowerCase() ?? '';
-}
-
 export function maxInputImagesForModel(provider: ProviderName, model?: string): number {
-  if (provider !== 'gpt-image') return 1;
-  return KNOWN_GPT_IMAGE_MODEL.test(normalizeModel(model)) ? 16 : 1;
+  return provider === 'gpt-image' ? maxInputImagesForGptModel(model) : 1;
 }
 
 export function maxReferenceImagesForModel(provider: ProviderName, model?: string): number {

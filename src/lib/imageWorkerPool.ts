@@ -14,17 +14,13 @@ function hasOffscreenCanvas(): boolean {
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-export type ThumbPosition = 'bottom-left' | 'bottom-right';
-
-export interface ThumbEntry {
-  url: string;
-  size?: number;
-  position: ThumbPosition;
-}
+export type { ThumbEntry } from './imageLayout';
 
 // ── Cache ─────────────────────────────────────────────────────────────────────
 
-import { CACHE_TTL_MS, CACHE_PURGE_INTERVAL_MS, WORKER_TIMEOUT_MS, MAX_STITCH_HEIGHT } from './constants';
+import { CACHE_TTL_MS, CACHE_PURGE_INTERVAL_MS, WORKER_TIMEOUT_MS } from './constants';
+import { drawImageThumbnails, drawStitchedImages, type ThumbEntry } from './imageLayout';
+import { readBlobAsDataUrl } from './validation';
 import { ImageResultCache, imageResultKey } from './imageResultCache';
 // One shared 32 MiB upper estimate, rather than three unbounded data-URL maps.
 const resultCache = new ImageResultCache(32 * 1024 * 1024, 24, CACHE_TTL_MS);
@@ -54,12 +50,11 @@ function getWorker(): Worker | null {
 
 // ── Request/response plumbing ─────────────────────────────────────────────────
 
-type StitchPayload = { type: 'stitch'; op: 'stitch'; dataUrls: string[] };
+type StitchPayload = { type: 'stitch'; dataUrls: string[] };
 type EmbedPayload = {
   type: 'embedThumbnail';
-  op: 'embedThumbnail';
   base: string;
-  thumbs: { url: string; size?: number; position: ThumbPosition }[];
+  thumbs: ThumbEntry[];
 };
 type Msg = StitchPayload | EmbedPayload;
 
@@ -109,7 +104,7 @@ function sendToWorker(w: Worker, payload: Msg): Promise<string> {
     );
     pendingRequests.set(requestId, {
       worker: w,
-      resolve: (blob) => { void blobToDataUrl(blob).then(resolve, reject); },
+      resolve: (blob) => { void readBlobAsDataUrl(blob, 'FileReader failed on worker Blob').then(resolve, reject); },
       reject,
       timer,
     });
@@ -121,117 +116,20 @@ function sendToWorker(w: Worker, payload: Msg): Promise<string> {
   });
 }
 
-async function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error('FileReader failed on worker Blob'));
-    reader.readAsDataURL(blob);
-  });
-}
-
 function canvasToDataUrl(canvas: HTMLCanvasElement): Promise<string> {
   return new Promise((resolve, reject) => canvas.toBlob((blob) => {
     if (!blob) return reject(new Error('canvas.toBlob returned null'));
-    blobToDataUrl(blob).then(resolve, reject);
+    readBlobAsDataUrl(blob, 'FileReader failed on worker Blob').then(resolve, reject);
   }, 'image/png'));
 }
 
 // ── Main-thread fallback (canvas + asynchronous PNG encoding) ─────────────────
 
-async function fallbackStitch(dataUrls: string[]): Promise<string> {
-  const urls = dataUrls.filter((u) => u && u.trim().length > 0);
-  if (urls.length === 0) throw new Error('stitchImages: no images provided');
-  if (urls.length === 1) {
-    const img = await loadImg(urls[0]);
-    const oc = document.createElement('canvas');
-    oc.width = img.naturalWidth;
-    oc.height = img.naturalHeight;
-    const ctx = oc.getContext('2d')!;
-    ctx.drawImage(img, 0, 0);
-    return canvasToDataUrl(oc);
-  }
-
-  const imgs = await Promise.all(urls.map(loadImg));
-  const maxH = Math.min(
-    Math.max(...imgs.map((i) => i.naturalHeight)),
-    MAX_STITCH_HEIGHT,
-  );
-  const scaledWidths = imgs.map((i) => Math.round((i.naturalWidth / i.naturalHeight) * maxH));
-  const totalW = scaledWidths.reduce((a, b) => a + b, 0);
-
-  const c = document.createElement('canvas');
-  c.width = totalW;
-  c.height = maxH;
-  const ctx = c.getContext('2d')!;
-  let x = 0;
-  for (let i = 0; i < imgs.length; i++) {
-    ctx.drawImage(imgs[i], x, 0, scaledWidths[i], maxH);
-    x += scaledWidths[i];
-  }
-  return canvasToDataUrl(c);
-}
-
-async function fallbackEmbed(
-  base: string,
-  thumbs: { url: string; size?: number; position: ThumbPosition }[],
-): Promise<string> {
-  const [baseImg, ...thumbImgs] = await Promise.all([
-    loadImg(base),
-    ...thumbs.map((t) => loadImg(t.url)),
-  ]);
-  const c = document.createElement('canvas');
-  c.width = baseImg.naturalWidth;
-  c.height = baseImg.naturalHeight;
-  const ctx = c.getContext('2d')!;
-  ctx.drawImage(baseImg, 0, 0);
-
-  const margin = Math.round(baseImg.naturalHeight * 0.02);
-
-  // Group thumbs by position
-  const leftThumbs: { img: HTMLImageElement; w: number; h: number; spec: typeof thumbs[0] }[] = [];
-  const rightThumbs: { img: HTMLImageElement; w: number; h: number; spec: typeof thumbs[0] }[] = [];
-
-  for (let i = 0; i < thumbs.length; i++) {
-    const spec = thumbs[i];
-    const img = thumbImgs[i];
-    const size = spec.size ?? 0.2;
-    const thumbH = Math.round(baseImg.naturalHeight * size);
-    const thumbW = Math.round((img.naturalWidth / img.naturalHeight) * thumbH);
-    const entry = { img, w: thumbW, h: thumbH, spec };
-    if (spec.position === 'bottom-left') {
-      leftThumbs.push(entry);
-    } else {
-      rightThumbs.push(entry);
-    }
-  }
-
-  // Draw left thumbs (left-to-right from margin)
-  let leftX = margin;
-  for (const t of leftThumbs) {
-    const tx = leftX;
-    const ty = baseImg.naturalHeight - t.h - margin;
-    ctx.fillStyle = 'rgba(0,0,0,0.5)';
-    ctx.fillRect(tx - 4, ty - 4, t.w + 8, t.h + 8);
-    ctx.drawImage(t.img, tx, ty, t.w, t.h);
-    leftX += t.w + margin;
-  }
-
-  // Draw right thumbs (right-to-left from right edge)
-  const totalRightW = rightThumbs.reduce((s, t) => s + t.w, 0)
-    + (rightThumbs.length - 1) * margin;
-  let rightX = baseImg.naturalWidth - totalRightW;
-
-  for (const t of rightThumbs) {
-    const tx = rightX;
-    const ty = baseImg.naturalHeight - t.h - margin;
-    ctx.fillStyle = 'rgba(0,0,0,0.5)';
-    ctx.fillRect(tx - 4, ty - 4, t.w + 8, t.h + 8);
-    ctx.drawImage(t.img, tx, ty, t.w, t.h);
-    rightX += t.w + margin;
-  }
-
-  return canvasToDataUrl(c);
+function createCanvas(width: number, height: number): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  return canvas;
 }
 
 /**
@@ -290,32 +188,20 @@ export async function stitchImages(dataUrls: (string | null | undefined)[]): Pro
     const w = getWorker();
     if (w) {
       try {
-        return await sendToWorker(w, { type: 'stitch', op: 'stitch', dataUrls: urls });
+        return await sendToWorker(w, { type: 'stitch', dataUrls: urls });
       } catch {
         // Worker died mid-flight: fall through to main thread.
       }
     }
-    return fallbackStitch(urls);
+    return canvasToDataUrl(await drawStitchedImages(urls, loadImg, createCanvas));
   });
-}
-
-export async function stitchRefImages(
-  refs: { base64: string; mime?: string }[],
-): Promise<string> {
-  const dataUrls = refs.map((r) => {
-    const mime = r.mime || 'image/png';
-    return `data:${mime};base64,${r.base64}`;
-  });
-  // stitchImages already handles multi-image horizontal stitching with
-  // max-height capping — same behaviour the old sharp server-side code had.
-  return stitchImages(dataUrls);
 }
 
 export async function embedThumbnail(
   base: string,
   thumb: string,
   size = 0.2,
-  position: ThumbPosition = 'bottom-right',
+  position: ThumbEntry['position'] = 'bottom-right',
 ): Promise<string> {
   return embedThumbnails(base, [{ url: thumb, size, position }]);
 }
@@ -331,19 +217,14 @@ export async function embedThumbnails(
       try {
         return await sendToWorker(w, {
           type: 'embedThumbnail',
-          op: 'embedThumbnail',
           base,
-          thumbs: thumbs.map((t) => ({
-            url: t.url,
-            size: t.size,
-            position: t.position,
-          })),
+          thumbs: thumbs.map(({ url, size, position }) => ({ url, size, position })),
         });
       } catch {
         // fall through
       }
     }
-    return fallbackEmbed(base, thumbs);
+    return canvasToDataUrl(await drawImageThumbnails(base, thumbs, loadImg, createCanvas));
   });
 }
 

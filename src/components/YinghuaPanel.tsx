@@ -11,7 +11,7 @@ import { stitchImages, embedThumbnails, extractFrontViewStructureAnchor } from '
 import type { ThumbEntry } from '../lib/imageWorkerPool';
 import { preloadStyleReferenceImages } from '../lib/styleReferences';
 import { maxReferenceImagesForModel, supportsMultipleImageInputs } from '../lib/gptImageCapabilities';
-import { parseDataUrl, validateImageFile, fileToDataUrl, compressDataUrl } from '../lib/validation';
+import { parseDataUrl, validateImageFile, fileToDataUrl, compressDataUrl, resolveRemoteDataUrl } from '../lib/validation';
 import { SIX_FATE_EDIT_MAX_DIM, ZERO_FATE_INPUT_MAX_DIM } from '../lib/constants';
 import { isCurrentZeroFateDraft } from '../lib/zeroFate';
 import { prepareZeroFateInputs } from '../lib/zeroFateInputs';
@@ -300,25 +300,7 @@ export const YinghuaPanel = memo(function YinghuaPanel() {
   const runFaceDetect = async (src: string) => {
     setDetectFaceError(null);
     try {
-      let dataUrl = src;
-      if (dataUrl.startsWith('http://') || dataUrl.startsWith('https://')) {
-        const res = await fetch(dataUrl);
-        const blob = await res.blob();
-        dataUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result));
-          reader.onerror = reject;
-          reader.readAsDataURL(blob);
-        });
-      }
-      const parsed = parseDataUrl(dataUrl);
-      const bounds = await detectFace(parsed.base64, parsed.mime, freeloadEnabled
-        ? { useServerPreset: true }
-        : {
-            apiKey: visionCred.apiKey || undefined,
-            baseUrl: visionCred.baseUrl || undefined,
-            model: visionCred.model || undefined,
-          });
+      const bounds = await detectFace(src, freeloadEnabled, visionCred);
       setViewerClipRegions(computeClipRegions(bounds.faceTop, bounds.faceBottom, bounds.bodyAxisAngle));
       setFaceBounds(bounds);
     } catch (err) {
@@ -417,21 +399,7 @@ export const YinghuaPanel = memo(function YinghuaPanel() {
             throw new Error(`当前模型最多支持 ${maxReferences} 张额外参考图`);
           }
           imageOverride = baseImg;
-          refImages = await Promise.all(references.map(async (url) => {
-            let dataUrl = url;
-            if (dataUrl.startsWith('http://') || dataUrl.startsWith('https://')) {
-              const res = await fetch(dataUrl);
-              const blob = await res.blob();
-              dataUrl = await new Promise<string>((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onload = () => resolve(String(reader.result));
-                reader.onerror = reject;
-                reader.readAsDataURL(blob);
-              });
-            }
-            const parsed = parseDataUrl(dataUrl);
-            return { base64: parsed.base64, mime: parsed.mime };
-          }));
+          refImages = await Promise.all(references.map(async (url) => parseDataUrl(await resolveRemoteDataUrl(url))));
         } else {
           const thumbs: ThumbEntry[] = [];
           if (originalImages.length) {
@@ -457,19 +425,8 @@ export const YinghuaPanel = memo(function YinghuaPanel() {
       }
 
       if (selectedProvider === 'gpt-image' && imageOverride && !phase && id !== 1) {
-        let src = imageOverride;
-        if (src.startsWith('http://') || src.startsWith('https://')) {
-          const res = await fetch(src);
-          const blob = await res.blob();
-          src = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result));
-            reader.onerror = reject;
-            reader.readAsDataURL(blob);
-          });
-        }
         imageOverride = await compressDataUrl(
-          src,
+          await resolveRemoteDataUrl(imageOverride),
           id === 3 && selectedFace === 'front' ? SIX_FATE_EDIT_MAX_DIM : 1024,
         );
       }

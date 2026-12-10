@@ -16,14 +16,24 @@ export function validateImageFile(file: File): FileCheck {
   return { ok: true };
 }
 
-/** Read a File as a data URL (base64). */
-export function fileToDataUrl(file: File): Promise<string> {
+export function readBlobAsDataUrl(blob: Blob, errorMessage?: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error('读取文件失败'));
-    reader.readAsDataURL(file);
+    reader.onerror = errorMessage ? () => reject(new Error(errorMessage)) : reject;
+    reader.readAsDataURL(blob);
   });
+}
+
+/** Read a File as a data URL (base64). */
+export function fileToDataUrl(file: File): Promise<string> {
+  return readBlobAsDataUrl(file, '读取文件失败');
+}
+
+export async function resolveRemoteDataUrl(source: string): Promise<string> {
+  if (!source.startsWith('http://') && !source.startsWith('https://')) return source;
+  const response = await fetch(source);
+  return readBlobAsDataUrl(await response.blob());
 }
 
 /** Strip the `data:...;base64,` prefix, leaving raw base64. */
@@ -45,20 +55,7 @@ export async function compressDataUrl(
   maxDim = 1024,
   quality = 0.80,
 ): Promise<string> {
-  // Handle remote URLs from upstream APIs — fetch and convert to data URL.
-  let src = dataUrl;
-  if (src.startsWith('http://') || src.startsWith('https://')) {
-    const res = await fetch(src);
-    const blob = await res.blob();
-    src = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = reject;
-      reader.readAsDataURL(blob);
-    });
-  }
-
-  const { base64, mime } = parseDataUrl(src);
+  const { base64, mime } = parseDataUrl(await resolveRemoteDataUrl(dataUrl));
 
   // Decode base64 to a Blob
   const byteStr = atob(base64);
@@ -80,12 +77,7 @@ export async function compressDataUrl(
       const ctx = oc.getContext('2d')!;
       ctx.drawImage(bitmap, 0, 0, width, height);
       const jpegBlob = await oc.convertToBlob({ type: 'image/jpeg', quality });
-      return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = reject;
-        reader.readAsDataURL(jpegBlob);
-      });
+      return readBlobAsDataUrl(jpegBlob);
     } catch (e) {
       console.warn('[compressDataUrl] OffscreenCanvas failed, falling back to DOM canvas:', e);
     }
@@ -109,10 +101,7 @@ export async function compressDataUrl(
       canvas.toBlob(
         (jpegBlob) => {
           if (!jpegBlob) return reject(new Error('canvas.toBlob returned null'));
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result));
-          reader.onerror = reject;
-          reader.readAsDataURL(jpegBlob);
+          readBlobAsDataUrl(jpegBlob).then(resolve, reject);
         },
         'image/jpeg',
         quality,

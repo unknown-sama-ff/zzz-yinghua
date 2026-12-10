@@ -49,12 +49,6 @@ export interface GenRequest {
   freeCreate?: boolean;
 }
 
-/** Normalized successful result. `images` are URLs or data URIs. */
-export interface GenResult {
-  images: string[];
-  raw?: unknown;
-}
-
 /** Provider-supplied error evidence, separate from the application's explanation. */
 export interface UpstreamErrorDetails {
   source: 'upstream';

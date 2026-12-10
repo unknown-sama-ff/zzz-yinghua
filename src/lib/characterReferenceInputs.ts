@@ -1,19 +1,13 @@
 import type { ProviderName } from '../types';
 import { maxReferenceImagesForModel, supportsMultipleImageInputs } from './gptImageCapabilities';
-import { parseDataUrl } from './validation';
+import { parseDataUrl, readBlobAsDataUrl } from './validation';
 import { uniqueImages } from './characterOriginals';
 
 export async function imageAsDataUrl(source: string): Promise<string> {
   if (!/^https?:\/\//i.test(source)) return source;
   const response = await fetch(source);
   if (!response.ok) throw new Error('角色参考图读取失败，请重试');
-  const blob = await response.blob();
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error('角色参考图读取失败'));
-    reader.readAsDataURL(blob);
-  });
+  return readBlobAsDataUrl(await response.blob(), '角色参考图读取失败');
 }
 
 export async function prepareCharacterReferenceInputs(options: {

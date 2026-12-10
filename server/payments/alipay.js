@@ -154,11 +154,6 @@ export function formatAmountCents(cents) {
   return `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, '0')}`;
 }
 
-export function formatAlipayTimestamp(date = new Date()) {
-  const pad = (value) => String(value).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-}
-
 export function getConfiguredNotifyUrl() {
   return (process.env.ALIPAY_NOTIFY_URL || '').trim();
 }

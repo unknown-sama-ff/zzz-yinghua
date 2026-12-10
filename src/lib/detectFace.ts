@@ -1,5 +1,6 @@
 import { API_BASE } from './apiBase';
 import { VISION_TIMEOUT_MS } from './constants';
+import { parseDataUrl, resolveRemoteDataUrl } from './validation';
 
 export interface FaceBounds {
   faceTop: number;
@@ -9,27 +10,7 @@ export interface FaceBounds {
   bodyAxisAngle: number;
 }
 
-/**
- * Resize a data URL image to fit within maxDim (longest side), keeping aspect ratio.
- * Returns a much smaller base64 for faster vision-model processing.
- */
-async function resolveDataUrl(dataUrl: string): Promise<string> {
-  // Handle remote URLs from upstream APIs (e.g. seedream returns d.url instead of b64_json).
-  if (dataUrl.startsWith('http://') || dataUrl.startsWith('https://')) {
-    const res = await fetch(dataUrl);
-    const blob = await res.blob();
-    return new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = reject;
-      reader.readAsDataURL(blob);
-    });
-  }
-  return dataUrl;
-}
-
-async function resizeDataUrl(dataUrl: string, maxDim: number = 384): Promise<string> {
-  const src = await resolveDataUrl(dataUrl);
+async function resizeDataUrl(src: string, maxDim: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
@@ -50,11 +31,16 @@ async function resizeDataUrl(dataUrl: string, maxDim: number = 384): Promise<str
 }
 
 export async function detectFace(
-  imageBase64: string,
-  imageMime: string,
-  opts?: { apiKey?: string; baseUrl?: string; model?: string; useServerPreset?: boolean },
+  source: string,
+  useServerPreset: boolean,
+  visionCred: { apiKey: string; baseUrl: string; model: string },
 ): Promise<FaceBounds> {
-  // Resize to max 384px before sending for fast vision-model turnaround.
+  const opts = useServerPreset ? { useServerPreset: true } : {
+    apiKey: visionCred.apiKey || undefined,
+    baseUrl: visionCred.baseUrl || undefined,
+    model: visionCred.model || undefined,
+  };
+  const { base64: imageBase64, mime: imageMime } = parseDataUrl(await resolveRemoteDataUrl(source));
   const small = await resizeDataUrl(`data:${imageMime};base64,${imageBase64}`, 512);
   const parsed = small.split(',');
   const smallBase64 = parsed[1] || imageBase64;

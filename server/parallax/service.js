@@ -23,12 +23,6 @@ export async function fetchGalleryImage(url) {
   return result.buffer;
 }
 
-export async function runLayerWorker(args) {
-  const pool = createLayerWorkerPool({ maxWorkers: 1 });
-  try { return await pool.run(args); }
-  finally { await pool.close(); }
-}
-
 export function createParallaxService({
   lookupImage, cacheDir = resolveParallaxCacheDir(), loadImage = fetchGalleryImage,
   getModel = ensureParallaxModel, getDepthModel = ensureParallaxDepthModel, runWorker,

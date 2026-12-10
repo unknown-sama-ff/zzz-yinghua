@@ -14,7 +14,6 @@ export const MIN_AMOUNT = '0.01';
 export const MAX_AMOUNT = '100000';
 
 // 画廊一次读取条数
-export const GALLERY_LIMIT = 20;
 
 // 本地存储 key
 export const STORAGE_OPENID = 'yinghua_openid';

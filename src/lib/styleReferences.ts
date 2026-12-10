@@ -1,4 +1,5 @@
 import type { YinghuaStyleId } from '../types';
+import { readBlobAsDataUrl } from './validation';
 
 const STYLE_REFERENCE_URLS: Record<YinghuaStyleId, string[]> = {
   1: [
@@ -23,13 +24,7 @@ const styleReferenceCache = new Map<YinghuaStyleId, Promise<string[]>>();
 async function urlToDataUrl(url: string): Promise<string> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`参考图加载失败: ${url}`);
-  const blob = await res.blob();
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error(`参考图读取失败: ${url}`));
-    reader.readAsDataURL(blob);
-  });
+  return readBlobAsDataUrl(await res.blob(), `参考图读取失败: ${url}`);
 }
 
 export function loadStyleReferenceImages(styleId: YinghuaStyleId): Promise<string[]> {

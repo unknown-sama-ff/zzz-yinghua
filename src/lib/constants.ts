@@ -1,8 +1,5 @@
 // ── Timeouts (ms) ────────────────────────────────────────────────────────────
 
-/** Default upstream request timeout (5 min). */
-export const DEFAULT_UPSTREAM_TIMEOUT_MS = 300_000;
-
 /** Generate / inpaint request timeout (6 min). */
 export const GENERATE_TIMEOUT_MS = 360_000;
 
@@ -58,19 +55,10 @@ export const RETRY_RESIZE_DIM = 512;
 /** Retry threshold in KB — images above this get downscaled on 400 error. */
 export const RETRY_SIZE_KB_THRESHOLD = 300;
 
-/** Face detection max dimension. */
-export const FACE_DETECT_MAX_DIM = 384;
-
 // ── UI ───────────────────────────────────────────────────────────────────────
 
 /** Max inpaint undo history entries. */
 export const MAX_UNDO_HISTORY = 20;
-
-/** Default brush size (px). */
-export const DEFAULT_BRUSH_SIZE = 24;
-
-/** Default feather radius (px). */
-export const DEFAULT_FEATHER_RADIUS = 12;
 
 /** Brush size min/max. */
 export const BRUSH_SIZE_MIN = 5;
@@ -96,9 +84,6 @@ export const ACCEPTED_UPLOAD_TYPES = ['image/png', 'image/jpeg', 'image/webp'] a
 
 /** Task store TTL (5 min). */
 export const TASK_TTL_MS = 5 * 60_000;
-
-/** Default server request timeout. */
-export const SERVER_DEFAULT_TIMEOUT_MS = 300_000;
 
 /** Retry attempts for upstream requests. */
 export const UPSTREAM_RETRIES = 2;

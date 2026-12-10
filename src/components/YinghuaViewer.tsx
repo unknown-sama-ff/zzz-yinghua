@@ -4,7 +4,7 @@ import { useYinghuaStore } from '../store/useYinghuaStore';
 import { useViewerStore } from '../store/useViewerStore';
 import { useToast } from '../store/useToast';
 import { useIdentityStore } from '../store/useIdentityStore';
-import { validateImageFile, fileToDataUrl, parseDataUrl } from '../lib/validation';
+import { validateImageFile, fileToDataUrl } from '../lib/validation';
 import { detectFace } from '../lib/detectFace';
 import { computeClipRegions } from '../lib/clipRegions';
 import { resolveYinghuaFaceImage } from '../lib/yinghuaFace';
@@ -186,26 +186,7 @@ export const YinghuaViewer = memo(function YinghuaViewer() {
       setDetectFaceError(null);
       setDetecting(true);
       try {
-        // Normalize remote URLs from upstream APIs to data URLs.
-        let dataUrl = src;
-        if (dataUrl.startsWith('http://') || dataUrl.startsWith('https://')) {
-          const res = await fetch(dataUrl);
-          const blob = await res.blob();
-          dataUrl = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result));
-            reader.onerror = reject;
-            reader.readAsDataURL(blob);
-          });
-        }
-        const parsed = parseDataUrl(dataUrl);
-        const bounds = await detectFace(parsed.base64, parsed.mime, freeloadEnabled
-          ? { useServerPreset: true }
-          : {
-              apiKey: visionCred.apiKey || undefined,
-              baseUrl: visionCred.baseUrl || undefined,
-              model: visionCred.model || undefined,
-            });
+        const bounds = await detectFace(src, freeloadEnabled, visionCred);
         setViewerClipRegions(computeClipRegions(bounds.faceTop, bounds.faceBottom, bounds.bodyAxisAngle));
       } catch (err) {
         setDetectFaceError(err instanceof Error ? err.message : '人脸检测失败');

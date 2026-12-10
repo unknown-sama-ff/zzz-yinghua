@@ -26,12 +26,3 @@ export const workbench: WorkbenchState = {
   lastResultPath: null,
   lastStyleId: null,
 };
-
-export function resetWorkbench(): void {
-  workbench.baseImagePath = null;
-  workbench.characterName = '';
-  workbench.threeViewPath = null;
-  workbench.generations = {};
-  workbench.lastResultPath = null;
-  workbench.lastStyleId = null;
-}
