@@ -1,0 +1,376 @@
+/* ==========================================================================
+   Onboarding Guided Tour — Lightbulb Trigger, Spotlight Cutout & Step Card
+   Strictly references Design Tokens from design-tokens.css & dynamic --zzz-*.
+   ========================================================================== */
+
+.tour-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--control-h-md);
+  min-height: var(--control-h-md);
+  padding: var(--space-1);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--tour-bulb-border);
+  background: var(--tour-bulb-bg);
+  color: var(--tour-bulb-ink);
+  flex-shrink: 0;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast),
+    border-color var(--motion-fast),
+    color var(--motion-fast),
+    box-shadow var(--motion-fast),
+    transform var(--motion-fast);
+}
+
+.tour-trigger:hover:not(:disabled) {
+  border-color: var(--tour-bulb-hover-border);
+  background: var(--tour-bulb-hover-bg);
+  color: var(--tour-bulb-ink);
+  box-shadow: 0 0 16px rgba(251, 191, 36, 0.25);
+  transform: translateY(-1px);
+}
+
+.tour-trigger.is-active {
+  border-color: var(--zzz-primary);
+  background: var(--zzz-primary);
+  color: var(--zzz-text-on);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--zzz-primary) 28%, transparent);
+}
+
+.tour-trigger.is-active:hover:not(:disabled) {
+  border-color: var(--zzz-primary);
+  background: var(--zzz-primary);
+  color: var(--zzz-text-on);
+}
+
+.tour-trigger--compact {
+  min-width: var(--space-8);
+  min-height: var(--space-8);
+  border-radius: var(--radius-sm);
+}
+
+.tour-trigger svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+/* Settings reset action inside StudioOverlays */
+.studio-preferences-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-0);
+}
+
+.studio-preferences-action > span strong {
+  display: block;
+  font-size: var(--text-xs);
+  font-weight: 500;
+}
+
+.studio-preferences-action > span small {
+  display: block;
+  color: var(--studio-secondary);
+  font-size: 0.75rem;
+  line-height: var(--leading-normal);
+  margin-top: var(--space-1);
+}
+
+/* Keep spotlight cutouts snug around desktop CTA & name rows without affecting mobile width */
+@media (min-width: 601px) {
+  .hero-actions,
+  .character-identity {
+    width: fit-content;
+    max-width: 100%;
+  }
+}
+
+.studio-preferences-reset {
+  min-height: var(--control-h-sm);
+  padding: var(--space-1-5) var(--space-3);
+  border: 1px solid var(--studio-rule);
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--zzz-text) 6%, transparent);
+  color: var(--zzz-text);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: border-color var(--motion-fast), background var(--motion-fast);
+}
+
+.studio-preferences-reset:hover {
+  border-color: var(--zzz-primary);
+  background: color-mix(in srgb, var(--zzz-primary) 14%, transparent);
+}
+
+/* Top-layer Spotlight Overlay */
+.tour-overlay {
+  position: fixed;
+  inset: var(--space-0);
+  z-index: 10030;
+  width: 100%;
+  height: 100%;
+  margin: var(--space-0);
+  padding: var(--space-0);
+  border: 0;
+  background: transparent;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.tour-overlay[hidden] {
+  display: none !important;
+}
+
+.tour-overlay.no-spot {
+  background: var(--tour-backdrop-color);
+}
+
+.tour-spot {
+  position: fixed;
+  border-radius: var(--radius-sm);
+  border: 2px solid var(--zzz-primary);
+  background: transparent;
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--zzz-primary) 30%, transparent),
+    0 0 0 9999px var(--tour-backdrop-color);
+  transition:
+    top var(--motion-fast),
+    left var(--motion-fast),
+    width var(--motion-fast),
+    height var(--motion-fast);
+  pointer-events: none;
+}
+
+/* Top-layer Tethered Step Dialog Card */
+.tour-card {
+  position: fixed;
+  z-index: 10031;
+  inset: auto;
+  width: min(372px, calc(100% - var(--space-8)));
+  max-height: calc(100dvh - var(--space-8));
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: var(--space-0);
+  padding: var(--space-5);
+  border: 1px solid color-mix(in srgb, var(--zzz-primary) 42%, var(--studio-rule));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--zzz-panel) 96%, var(--zzz-bg));
+  color: var(--zzz-text);
+  box-shadow: var(--tour-card-shadow);
+  transition: top var(--motion-fast), left var(--motion-fast);
+}
+
+.tour-card[hidden] {
+  display: none !important;
+}
+
+.tour-card:not([hidden]) {
+  display: block;
+}
+
+.tour-card::backdrop {
+  background: transparent;
+}
+
+.tour-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.tour-step-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--zzz-primary) 35%, transparent);
+  background: color-mix(in srgb, var(--zzz-primary) 16%, transparent);
+  color: var(--studio-highlight);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: var(--leading-tight);
+}
+
+.tour-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--control-h-sm);
+  min-height: var(--control-h-sm);
+  padding: var(--space-0);
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--studio-secondary);
+  font-size: var(--text-xl);
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--motion-fast), border-color var(--motion-fast), color var(--motion-fast);
+}
+
+.tour-close:hover {
+  border-color: var(--studio-rule);
+  background: color-mix(in srgb, var(--zzz-text) 8%, transparent);
+  color: var(--zzz-text);
+}
+
+.tour-title {
+  margin: var(--space-3) var(--space-0) var(--space-0);
+  font-size: var(--text-base);
+  font-weight: 700;
+  line-height: var(--leading-snug);
+  color: var(--zzz-text);
+}
+
+.tour-body {
+  margin: var(--space-2) var(--space-0) var(--space-0);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  color: var(--studio-secondary);
+}
+
+.tour-dots {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.tour-dot {
+  width: var(--space-2);
+  height: var(--space-1-5);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--zzz-text) 22%, transparent);
+  transition: width var(--motion-fast), background-color var(--motion-fast);
+}
+
+.tour-dot.active {
+  width: var(--space-6);
+  background: var(--zzz-primary);
+}
+
+.tour-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--studio-rule);
+}
+
+.tour-skip {
+  min-height: var(--control-h-sm);
+  padding: var(--space-1-5) var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--studio-secondary);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: background var(--motion-fast), color var(--motion-fast);
+}
+
+.tour-skip:hover {
+  background: color-mix(in srgb, var(--zzz-text) 8%, transparent);
+  color: var(--zzz-text);
+}
+
+.tour-nav {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.tour-btn-prev,
+.tour-btn-next {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-h-sm);
+  padding: var(--space-1-5) var(--space-4);
+  border-radius: var(--radius-xs);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast),
+    border-color var(--motion-fast),
+    color var(--motion-fast),
+    transform var(--motion-fast);
+}
+
+.tour-btn-prev {
+  border: 1px solid var(--studio-rule);
+  background: color-mix(in srgb, var(--zzz-text) 6%, transparent);
+  color: var(--zzz-text);
+}
+
+.tour-btn-prev:hover {
+  border-color: color-mix(in srgb, var(--zzz-primary) 55%, transparent);
+  background: color-mix(in srgb, var(--zzz-text) 10%, transparent);
+}
+
+.tour-btn-next {
+  border: 1px solid var(--zzz-primary);
+  background: var(--zzz-primary);
+  color: var(--zzz-text-on);
+}
+
+.tour-btn-next:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+/* Mobile Touch Target Compliance (>= 44x44px per Apple HIG & M3) */
+@media (max-width: 600px) {
+  .tour-trigger,
+  .tour-close,
+  .tour-skip,
+  .tour-btn-prev,
+  .tour-btn-next {
+    min-width: var(--touch-target-min);
+    min-height: var(--touch-target-min);
+  }
+
+  .tour-card {
+    width: calc(100% - var(--space-8));
+    padding: var(--space-4);
+  }
+
+  .studio-header-actions {
+    gap: var(--space-2);
+  }
+}
+
+@media (max-width: 359px) {
+  .studio-nav-create {
+    padding-inline: var(--space-2);
+  }
+
+  .studio-header-actions {
+    gap: var(--space-1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tour-trigger,
+  .tour-spot,
+  .tour-card,
+  .tour-dot,
+  .tour-close,
+  .tour-skip,
+  .tour-btn-prev,
+  .tour-btn-next {
+    transition: none !important;
+  }
+}

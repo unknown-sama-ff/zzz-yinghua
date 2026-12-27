@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type Reac
 import { useUploadStore } from './store/useUploadStore';
 import { useIdentityStore } from './store/useIdentityStore';
 import { useInpaintStore } from './store/useInpaintStore';
+import { useLightboxStore } from './store/useLightboxStore';
 import { useViewerStore } from './store/useViewerStore';
 import { useToast } from './store/useToast';
 import { applyTheme } from './lib/theme';
@@ -16,11 +17,14 @@ import { FreeCreateWindow } from './components/FreeCreateWindow';
 import { InpaintTargetSelector } from './components/InpaintTargetSelector';
 import { Toast } from './components/Toast';
 import { ImageLightbox } from './components/ImageLightbox';
+import { OnboardingTour } from './components/OnboardingTour';
 import { CursorEffects } from './components/CursorEffects';
 import { AmbientPetals } from './components/AmbientPetals';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import './styles/design-tokens.css';
 import './styles/studio.css';
 import './styles/puzzle.css';
+import './styles/tour.css';
 
 const Assets = lazy(() => import('./components/CharacterAssets'));
 const YinghuaPanel = lazy(() => import('./components/YinghuaPanel').then((m) => ({ default: m.YinghuaPanel })));
@@ -56,6 +60,7 @@ export default function App() {
   const characterName = useIdentityStore((s) => s.characterName);
   const workspaceOpen = useInpaintStore((s) => s.isWorkspaceOpen);
   const viewerFullscreen = useViewerStore((s) => s.viewerFullscreen);
+  const lightboxOpen = useLightboxStore((s) => Boolean(s.src));
   const { message, clear } = useToast();
   const effects = useCursorEffectsPref();
 
@@ -114,6 +119,7 @@ export default function App() {
       </main>
       <StudioFooter onSupport={() => setSupportOpen(true)} />
       <StudioOverlays settingsOpen={settingsOpen} onSettingsClose={() => setSettingsOpen(false)} supportOpen={supportOpen} onSupportClose={() => setSupportOpen(false)} effects={effects} />
+      <OnboardingTour route={route} blocked={settingsOpen || supportOpen || workspaceOpen || viewerFullscreen || lightboxOpen} />
       <FreeCreateWindow />
       {(isWorkshopRoute(route) || route === 'gallery') && !workspaceOpen && !viewerFullscreen && <FloatingInpaintButton />}
       <InpaintWorkspace />

@@ -127,7 +127,7 @@ export const PosterPanel = memo(function PosterPanel() {
     <section className="glass p-6" data-inpaint-zone="poster">
       <SectionHeader title="角色海报 · 作者推荐风格" />
 
-      <div className="-mt-2 mb-3 flex flex-wrap items-center gap-2">
+      <div data-tour="poster-variants" className="-mt-2 mb-3 flex flex-wrap items-center gap-2">
         {POSTER_VARIANTS.map((v) => (
           <button
             key={v.id}
@@ -199,6 +199,7 @@ export const PosterPanel = memo(function PosterPanel() {
       />
 
       <button
+        data-tour="poster-run"
         onClick={() => void run()}
         disabled={posterSlot.status === 'loading'}
         className="glass-btn w-full py-2.5 font-mono text-sm uppercase tracking-widest text-zzz-text disabled:opacity-40"

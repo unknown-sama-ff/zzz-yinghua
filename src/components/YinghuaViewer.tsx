@@ -329,7 +329,7 @@ export const YinghuaViewer = memo(function YinghuaViewer() {
   );
 
   return (
-    <section ref={sectionRef} className={`${fullscreen ? 'fixed inset-0 z-50 flex flex-col' : 'flex flex-col'} glass overflow-hidden`}>
+    <section ref={sectionRef} data-tour="yinghua-viewer" className={`${fullscreen ? 'fixed inset-0 z-50 flex flex-col' : 'flex flex-col'} glass overflow-hidden`}>
       <h2 className={`zzz-heading flex flex-wrap items-center gap-3 border-b border-zzz-text/10 p-4 text-lg text-zzz-text ${fullscreen ? 'hidden' : ''}`}>
         影画查看器
         {hasBase && (

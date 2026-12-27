@@ -1,0 +1,60 @@
+/* ==========================================================================
+   Unified Design Tokens — Track A (Apple HIG + Material Design 3)
+   Paired with Yinghua Workshop's dynamic dark character theme (--zzz-*).
+   Single Source of Truth for spacing, radius, type, controls, and motion.
+   ========================================================================== */
+
+:root {
+  /* 1. Spacing Scale (4px / 8px rhythm) */
+  --space-0: 0px;
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  /* 2. Safe Area & Container Rhythm */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+
+  /* 3. Border Radius Scale */
+  --radius-xs: 8px;
+  --radius-sm: 12px;
+  --radius-md: 16px;
+  --radius-lg: 24px;
+  --radius-pill: 9999px;
+
+  /* 4. Typography Scale (readable >= 12px, WCAG 1.4.4 compliant) */
+  --text-xs: 0.8125rem;  /* 13px */
+  --text-sm: 0.875rem;   /* 14px */
+  --text-base: 1rem;     /* 16px */
+  --text-lg: 1.125rem;   /* 18px */
+  --text-xl: 1.5rem;     /* 24px */
+
+  --leading-tight: 1.2;
+  --leading-snug: 1.35;
+  --leading-normal: 1.6;
+
+  /* 5. Component & Touch Target Sizes (Apple 44px / M3 48px) */
+  --touch-target-min: 44px;
+  --touch-target-comfort: 48px;
+  --control-h-sm: 36px;
+  --control-h-md: 40px;
+  --control-h-lg: 48px;
+
+  /* 6. Motion & Elevation */
+  --motion-fast: 180ms var(--zzz-ease, cubic-bezier(0.2, 0.8, 0.2, 1));
+  --tour-backdrop-color: rgba(6, 8, 14, 0.62);
+  --tour-bulb-ink: #fbbf24;
+  --tour-bulb-bg: rgba(251, 191, 36, 0.12);
+  --tour-bulb-border: rgba(251, 191, 36, 0.42);
+  --tour-bulb-hover-bg: rgba(251, 191, 36, 0.2);
+  --tour-bulb-hover-border: rgba(251, 191, 36, 0.78);
+  --tour-card-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), 0 0 0 1px color-mix(in srgb, var(--zzz-primary) 28%, transparent);
+}

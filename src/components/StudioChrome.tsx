@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { isWorkshopRoute, ROUTE_HASHES, type AppRoute } from '../lib/navigation';
+import { resolveTourContext } from '../lib/onboardingTour';
 import type { useCursorEffectsPref } from '../lib/useCursorEffectsPref';
 import { useFreeCreateStore } from '../store/useFreeCreateStore';
 import { useProviderStore } from '../store/useProviderStore';
+import { useToast } from '../store/useToast';
+import { useTourStore } from '../store/useTourStore';
 import { useUploadStore } from '../store/useUploadStore';
 import { ProviderSelect } from './ProviderSelect';
 import { PaymentPanel } from './PaymentPanel';
+import { TourTriggerButton } from './TourTriggerButton';
 
 function StudioDialog({ title, open, onClose, children }: { title: string; open: boolean; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -29,8 +33,10 @@ function StudioDialog({ title, open, onClose, children }: { title: string; open:
 
 export function StudioHeader({ route, onSettings }: { route: AppRoute; onSettings: () => void }) {
   const openCreate = useFreeCreateStore((s) => s.open);
+  const freeCreateOpen = useFreeCreateStore((s) => s.isOpen);
   const palette = useUploadStore((s) => s.palette);
   const uploadedName = useUploadStore((s) => s.uploadedName);
+  const tourContext = resolveTourContext(route, freeCreateOpen);
   return <header className="studio-header">
     <div className="studio-header-inner">
       <a href={ROUTE_HASHES.home} className="studio-brand" aria-label="影画工坊首页"><img className="studio-brand-mark" src="/branding/yinghua-workshop-mark.svg" alt="" width="42" height="45" /><span>影画工坊<small>YINGHUA WORKSHOP</small></span></a>
@@ -48,6 +54,7 @@ export function StudioHeader({ route, onSettings }: { route: AppRoute; onSetting
         <a href={ROUTE_HASHES.assets} className="studio-theme-chip" title={uploadedName ?? '上传角色立绘，自动提取主题色'}><span aria-hidden="true" />{palette ? '角色配色' : '默认配色'}</a>
         <button type="button" className="studio-nav-create" onClick={openCreate}>自由创作 <span aria-hidden="true">↗</span></button>
         <button type="button" className="studio-settings-button" onClick={onSettings} aria-label="设置" aria-haspopup="dialog"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 17h16" /><circle cx="9" cy="7" r="3" fill="var(--zzz-bg)" /><circle cx="15" cy="17" r="3" fill="var(--zzz-bg)" /></svg><span>设置</span></button>
+        <TourTriggerButton id="studio-tour-trigger" context={tourContext} />
       </div>
     </div>
   </header>;
@@ -71,6 +78,10 @@ export function StudioOverlays({ settingsOpen, onSettingsClose, supportOpen, onS
 }) {
   const freeloadEnabled = useProviderStore((s) => s.freeloadEnabled);
   const setFreeloadEnabled = useProviderStore((s) => s.setFreeloadEnabled);
+  const tourAutoEnabled = useTourStore((s) => s.autoEnabled);
+  const setTourAutoEnabled = useTourStore((s) => s.setAutoEnabled);
+  const resetAllTours = useTourStore((s) => s.resetAll);
+  const showToast = useToast((s) => s.show);
   const [settingsVisited, setSettingsVisited] = useState(settingsOpen);
   useEffect(() => { if (settingsOpen) setSettingsVisited(true); }, [settingsOpen]);
   return <>
@@ -79,6 +90,11 @@ export function StudioOverlays({ settingsOpen, onSettingsClose, supportOpen, onS
         <div className="studio-preferences">
           <label><span><strong>使用作者免费通道</strong><small>开启后使用作者预设的图片模型</small></span><input type="checkbox" checked={freeloadEnabled} onChange={(event) => setFreeloadEnabled(event.target.checked)} /></label>
           <label><span><strong>鼠标与落樱特效</strong><small>{effects.reduced ? '已遵循系统的减少动态效果设置' : '保留你的特效偏好，下次访问继续生效'}</small></span><input type="checkbox" checked={effects.storedEnabled} disabled={effects.reduced} onChange={(event) => effects.setEnabled(event.target.checked)} /></label>
+          <label><span><strong>页面首次新手引导</strong><small>首次进入各工具页时自动弹出一次引导；关闭后仍可随时点右上角灯泡重看</small></span><input type="checkbox" checked={tourAutoEnabled} onChange={(event) => setTourAutoEnabled(event.target.checked)} /></label>
+          <div className="studio-preferences-action">
+            <span><strong>重置全部引导进度</strong><small>清空各页已看记录，下次进入或点灯泡可重新体验全套引导</small></span>
+            <button type="button" className="studio-preferences-reset" onClick={() => { resetAllTours(); showToast('✓ 已重置全部新手引导，进入页面或点灯泡即可重新查看。'); }}>重置引导</button>
+          </div>
         </div>
         <ProviderSelect />
       </>}
