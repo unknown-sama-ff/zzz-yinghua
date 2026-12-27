@@ -7,9 +7,17 @@ import { inferRelativeDepth } from './depth.js';
 import { inferenceOptions } from './runtime.js';
 
 const [modelPath, depthModelPath, inputPath, outputDir, imageStyle] = process.argv.slice(2);
+const LOW_MEMORY_MODE = /^(?:1|true)$/i.test(process.env.PUZZLE_LAYER_LOW_MEMORY || '');
 process.on('disconnect', () => process.exit(1));
 const sessions = new Map();
 let busy = false;
+
+async function releaseSession(file) {
+  const session = sessions.get(file);
+  if (!session) return;
+  sessions.delete(file);
+  try { await session.release(); } catch { /* Ignore release errors during cleanup. */ }
+}
 
 async function processImage(input, output, typography = false) {
   const started = Date.now();
@@ -45,9 +53,11 @@ async function processImage(input, output, typography = false) {
     }
   }
   const segmentationMs = Date.now() - segmentationStarted;
+  if (LOW_MEMORY_MODE) await releaseSession(modelPath);
   const depthStarted = Date.now();
   // Flat print has no dependable geometric depth; this mode uses its actual ink contours.
   const depth = typography ? undefined : await inferRelativeDepth(image, depthModelPath, await getSession(depthModelPath));
+  if (LOW_MEMORY_MODE) await releaseSession(depthModelPath);
   const depthMs = Date.now() - depthStarted;
   const layersStarted = Date.now();
   const layers = await createLayerImages(image, segmentation.mask, segmentation.width, segmentation.height, { depth, subjectChecks, typography });

@@ -442,6 +442,17 @@ test('insufficient memory fails safely without downloading a model or reading im
   await assert.rejects(() => service.prepare(1), { status: 503 }); assert.equal(touched, false);
 });
 
+test('configurable memory thresholds allow low-memory hosts to run single-worker jobs', async (t) => {
+  const service = createParallaxService(await options(t, {
+    availableMemory: () => 512 * 1024 * 1024,
+    coldStartMinMemoryMb: 384,
+    warmMinMemoryMb: 256,
+    concurrency: 1,
+  }));
+  assert.ok((await service.prepare(1)).key);
+  await service.close();
+});
+
 test('memory reservations reduce concurrency and an explicit single-worker setting is respected', async (t) => {
   for (const override of [{ availableMemory: () => 2500 * 1024 * 1024 }, { concurrency: 1 }]) {
     let active = 0; let peak = 0;

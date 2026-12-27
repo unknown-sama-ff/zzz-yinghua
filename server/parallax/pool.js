@@ -6,7 +6,7 @@ import { boundedInteger } from './runtime.js';
 export function createLayerWorkerPool({
   maxWorkers = 2,
   idleMs = boundedInteger(process.env.PUZZLE_LAYER_IDLE_MS, 60000, 1000, 300000),
-  timeoutMs = 60000,
+  timeoutMs = boundedInteger(process.env.PUZZLE_LAYER_TIMEOUT_MS, 60000, 15000, 180000),
   workerFile = fileURLToPath(new URL('./worker.js', import.meta.url)),
 } = {}) {
   const workers = new Set();

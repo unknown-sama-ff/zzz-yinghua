@@ -27,6 +27,8 @@ export function createParallaxService({
   lookupImage, cacheDir = resolveParallaxCacheDir(), loadImage = fetchGalleryImage,
   getModel = ensureParallaxModel, getDepthModel = ensureParallaxDepthModel, runWorker,
   availableMemory = () => process.availableMemory?.() ?? 0,
+  coldStartMinMemoryMb = boundedInteger(process.env.PUZZLE_LAYER_MIN_FREE_MB, 1536, 128, 8192),
+  warmMinMemoryMb = boundedInteger(process.env.PUZZLE_LAYER_WARM_MIN_FREE_MB, 512, 64, 4096),
   concurrency = boundedInteger(process.env.PUZZLE_LAYER_CONCURRENCY, 2, 1, 2),
   maxPending = boundedInteger(process.env.PUZZLE_LAYER_MAX_PENDING, 6, 1, 16),
   queueTimeoutMs = 60000,
@@ -54,8 +56,8 @@ export function createParallaxService({
     while (!closed && queue.length && activeJobs.size < capacity) {
       // Reserve room for workers which have started but may not have allocated yet.
       // Already resident models need less headroom when their worker is reused.
-      const requiredMb = pool?.hasIdleWorker() ? 512 : 1536;
-      const unreservedMemory = availableMemory() - activeJobs.size * 1536 * 1024 * 1024;
+      const requiredMb = pool?.hasIdleWorker() ? warmMinMemoryMb : coldStartMinMemoryMb;
+      const unreservedMemory = availableMemory() - activeJobs.size * coldStartMinMemoryMb * 1024 * 1024;
       if (unreservedMemory < requiredMb * 1024 * 1024 && activeJobs.size) return;
       const task = queue.shift();
       clearTimeout(task.timer);
