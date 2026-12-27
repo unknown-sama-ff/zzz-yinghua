@@ -6,6 +6,8 @@ import { CanvasEditor } from './CanvasEditor';
 import { PromptBar } from './PromptBar';
 import { ZoomButton } from '../ImageLightbox';
 import { GenerationErrorNotice } from '../GenerationErrorNotice';
+import { GallerySaveButton } from '../GallerySaveButton';
+import { downloadImage } from '../../lib/download';
 import { canReplaceInpaintTarget, inpaintTargetLabel, replaceInpaintTarget, sameImageSource } from '../../lib/inpaintTarget';
 
 export const InpaintWorkspace = memo(function InpaintWorkspace() {
@@ -24,8 +26,12 @@ export const InpaintWorkspace = memo(function InpaintWorkspace() {
   const [isApplying, setIsApplying] = useState(false);
   const isYinghuaTarget = targetImage?.type === 'yinghua';
   const isDraftTarget = targetImage?.type === 'yinghua-draft';
+  const isGalleryTarget = targetImage?.type === 'gallery';
+  const canReplace = targetImage ? canReplaceInpaintTarget(targetImage) : false;
   const applyInProgress = useRef(false);
   const alreadyApplied = sameImageSource(targetImage?.url, currentVersionUrl ?? '');
+  const currentVersion = versions.find((version) => version.id === currentVersionId) ?? null;
+  const isEditedVersion = Boolean(currentVersion && currentVersion.parentId !== null);
 
   const applyCurrentVersion = async () => {
     if (!targetImage || !currentVersionUrl || applyInProgress.current || isGenerating || alreadyApplied) return;
@@ -78,21 +84,45 @@ export const InpaintWorkspace = memo(function InpaintWorkspace() {
             </span>
           </div>
           <p className="mt-1 font-mono text-[10px] text-[var(--zzz-text)]/45">
-            当前版本会成为下一轮修改的图片上下文；未应用前不会覆盖页面原图。
+            {isGalleryTarget
+              ? '当前版本会成为下一轮修改的图片上下文；画廊原图不会被覆盖，编辑完成后可下载或另存为新作品到画廊。'
+              : '当前版本会成为下一轮修改的图片上下文；未应用前不会覆盖页面原图。'}
             {isYinghuaTarget && ' 替换后只更新 04 对应图片，不会自动重新生成。'}
           </p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
           <button
             type="button"
-            onClick={() => void applyCurrentVersion()}
-            disabled={isApplying || isGenerating || alreadyApplied || !canReplaceInpaintTarget(targetImage)}
-            title={canReplaceInpaintTarget(targetImage) ? (isYinghuaTarget ? '将当前版本替换到 04 影画动作设计' : '将当前草稿应用到原模块') : '预览图片无法替换到模块'}
-            className="glass-btn px-3 py-1.5 font-mono text-xs text-[var(--zzz-primary)] disabled:opacity-40"
+            onClick={() => void downloadImage(currentVersionUrl, 'inpaint-edit.png')}
+            disabled={isGenerating}
+            className="glass-btn px-3 py-1.5 font-mono text-xs text-[var(--zzz-text)]/80 hover:text-[var(--zzz-text)] disabled:opacity-40"
           >
-            {isApplying ? (isYinghuaTarget || isDraftTarget ? '替换中…' : '应用中…') : (isDraftTarget ? '替换动作底稿' : isYinghuaTarget ? '替换影画原图' : '应用当前版本')}
+            下载
           </button>
+          {isEditedVersion && (
+            <GallerySaveButton
+              key={currentVersionId ?? currentVersionUrl}
+              saveInfo={{
+                imageUrl: currentVersionUrl,
+                style: targetImage.style ? `${targetImage.style} · 局部编辑` : '局部编辑',
+                characterName: targetImage.characterName ?? '',
+                prompt: currentVersion?.instruction ?? '',
+                provider: 'gpt-image',
+              }}
+            />
+          )}
+          {canReplace && (
+            <button
+              type="button"
+              onClick={() => void applyCurrentVersion()}
+              disabled={isApplying || isGenerating || alreadyApplied}
+              title={isYinghuaTarget ? '将当前版本替换到 04 影画动作设计' : '将当前草稿应用到原模块'}
+              className="glass-btn px-3 py-1.5 font-mono text-xs text-[var(--zzz-primary)] disabled:opacity-40"
+            >
+              {isApplying ? (isYinghuaTarget || isDraftTarget ? '替换中…' : '应用中…') : (isDraftTarget ? '替换动作底稿' : isYinghuaTarget ? '替换影画原图' : '应用当前版本')}
+            </button>
+          )}
           <button
             onClick={closeWorkspace}
             className="glass-btn px-3 py-1.5 font-mono text-xs text-[var(--zzz-text)]/70 hover:text-[var(--zzz-text)]"

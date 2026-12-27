@@ -51,8 +51,16 @@ const InpaintPortal = memo(function InpaintPortal({ onSelect }: { onSelect: (t: 
         if (imageEl.closest('[data-inpaint-zone]') !== zone) return;
         const rect = imageEl.getBoundingClientRect();
         if (rect.width <= 10 || rect.height <= 10) return;
-        if (rect.bottom < 0 || rect.top > window.innerHeight) return;
-        if (rect.right < 0 || rect.left > window.innerWidth) return;
+        const scrollParent = imageEl.closest('.overflow-y-auto');
+        const bounds = scrollParent
+          ? scrollParent.getBoundingClientRect()
+          : { top: 0, bottom: window.innerHeight, left: 0, right: window.innerWidth };
+        const visTop = Math.max(0, bounds.top);
+        const visBottom = Math.min(window.innerHeight, bounds.bottom);
+        const visLeft = Math.max(0, bounds.left);
+        const visRight = Math.min(window.innerWidth, bounds.right);
+        if (rect.bottom <= visTop || rect.top >= visBottom) return;
+        if (rect.right <= visLeft || rect.left >= visRight) return;
         if (!imageEl.src) return;
         const id = `${zoneType}-${i}-${imageEl.src.slice(-20)}`;
         nextCache.push({ id, src: imageEl.src, zone: zoneType, img: imageEl });
@@ -71,14 +79,15 @@ const InpaintPortal = memo(function InpaintPortal({ onSelect }: { onSelect: (t: 
     imgCacheRef.current = nextCache;
 
     // Hard cap visible glow clones to avoid compositing overload on pages
-    // with many inpaintable images (e.g. module 02's costume history list).
-    // 6 is enough to show the selection affordance without killing perf.
-    if (newClones.length > 6) {
+    // with many inpaintable images. Gallery shows a 4-column grid, so allow
+    // up to 12 visible clones there while keeping dense workshop lists at 6.
+    const maxClones = newClones.some((clone) => clone.zone === 'gallery') ? 12 : 6;
+    if (newClones.length > maxClones) {
       // Sort by area (largest first) so the most prominent images get glow.
       newClones.sort((a, b) =>
         (b.rect.width * b.rect.height) - (a.rect.width * a.rect.height)
       );
-      newClones.length = 6;
+      newClones.length = maxClones;
     }
 
     // Only trigger a React update if the visible set actually changed.
@@ -107,7 +116,13 @@ const InpaintPortal = memo(function InpaintPortal({ onSelect }: { onSelect: (t: 
       if (!div) continue;             // not mounted (cap/offscreen) — reconciled below
       if (!img.isConnected) continue; // stale node — skip until reconcile
       const r = img.getBoundingClientRect();
-      if (r.width <= 10 || r.height <= 10) { div.style.display = 'none'; continue; }
+      const scrollParent = img.closest('.overflow-y-auto');
+      const bounds = scrollParent
+        ? scrollParent.getBoundingClientRect()
+        : { top: 0, bottom: window.innerHeight, left: 0, right: window.innerWidth };
+      const visTop = Math.max(0, bounds.top);
+      const visBottom = Math.min(window.innerHeight, bounds.bottom);
+      if (r.width <= 10 || r.height <= 10 || r.bottom <= visTop || r.top >= visBottom) { div.style.display = 'none'; continue; }
       div.style.display = '';
       div.style.left   = `${r.left}px`;
       div.style.top    = `${r.top}px`;
@@ -303,17 +318,18 @@ export const InpaintTargetSelector = memo(function InpaintTargetSelector({ child
         <InpaintPortal onSelect={handleSelect} />
       )}
 
-      {/* Tooltip + floating button: z-70 */}
-      {isSelecting && (
-        <div className="fixed inset-0 z-[70] pointer-events-none">
+      {/* Tooltip portaled to body at z-120 so it always floats above z-100/110 glowing clones */}
+      {isSelecting && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 z-[120] pointer-events-none">
           <div className="absolute top-4 left-1/2 -translate-x-1/2 pointer-events-auto">
-            <div className="flex items-center gap-3 rounded-full border border-[var(--zzz-primary)]/40 bg-[var(--zzz-primary)]/15 px-5 py-2.5 backdrop-blur-md">
+            <div className="flex items-center gap-3 rounded-full border border-[var(--zzz-primary)]/50 bg-[var(--zzz-panel)]/92 px-5 py-2.5 shadow-lg backdrop-blur-md">
               <span className="font-mono text-sm text-[var(--zzz-text)]">
                 ✨ 点击发光图片进入连续编辑 · 再次点击按钮或 Esc 取消
               </span>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
 
       {showEditButton && <FloatingInpaintButton />}

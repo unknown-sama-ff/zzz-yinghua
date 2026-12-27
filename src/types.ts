@@ -192,7 +192,7 @@ export interface ZeroFateDraft extends GenSlot {
 }
 
 /** A displayed image that can be opened in the local continuous editing workspace. */
-export type InpaintTargetType = 'yinghua' | 'yinghua-draft' | 'poster' | 'costume' | 'three-view' | 'upload' | 'preview';
+export type InpaintTargetType = 'yinghua' | 'yinghua-draft' | 'poster' | 'costume' | 'three-view' | 'upload' | 'gallery' | 'preview';
 
 /** One image version in the current browser-only editing session. */
 export interface ImageEditVersion {
@@ -216,6 +216,9 @@ export interface InpaintTarget {
   slotId?: YinghuaStyleId;
   /** Image index within the module slot (six-fate: 0 = 阳, 1 = 阴). */
   index?: number;
+  /** Optional source metadata carried when editing gallery works. */
+  characterName?: string;
+  style?: string;
 }
 
 export interface YinghuaStyle {

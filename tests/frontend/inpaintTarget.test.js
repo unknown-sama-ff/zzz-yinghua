@@ -4,6 +4,7 @@ import { loadFrontend } from './loadFrontend.js';
 
 const m = await loadFrontend(`
   export * from './src/lib/inpaintTarget';
+  export { inpaint } from './src/lib/apiClient';
   export { useYinghuaStore } from './src/store/useYinghuaStore';
   export { useInpaintStore } from './src/store/useInpaintStore';
   export { useViewerStore } from './src/store/useViewerStore';
@@ -127,4 +128,60 @@ test('an unmarked 04 addon preview cannot claim ownership of a generated image w
   reset();
   const fakeImage = {src: image('yang'), closest: () => ({getAttribute: () => 'yinghua'}), getAttribute: () => null};
   assert.equal(resolveInpaintElementTarget(fakeImage).type, 'preview');
+});
+
+test('gallery image resolves full-resolution proxied source without claiming writable module ownership', async () => {
+  reset();
+  const fakeGalleryImage = {
+    src: 'http://localhost:5173/api/gallery/42/thumbnail',
+    closest: () => ({getAttribute: () => 'gallery'}),
+    getAttribute: (name) => ({
+      'data-inpaint-type': 'gallery',
+      'data-inpaint-src': '/api/proxy-image?url=https%3A%2F%2Fexample.com%2Foriginal.png',
+      'data-inpaint-character': '流萤',
+      'data-inpaint-style': '自由创作',
+    }[name] ?? null),
+  };
+  const target = resolveInpaintElementTarget(fakeGalleryImage);
+  assert.equal(target.type, 'gallery');
+  assert.equal(target.url, '/api/proxy-image?url=https%3A%2F%2Fexample.com%2Foriginal.png');
+  assert.equal(target.characterName, '流萤');
+  assert.equal(target.style, '自由创作');
+  assert.equal(m.inpaintTargetLabel(target), '画廊作品 · 流萤');
+  assert.equal(canReplaceInpaintTarget(target), false);
+  assert.equal(await replaceInpaintTarget(target, image('edit')), false);
+});
+
+test('inpaint fetches same-origin gallery proxy URL and uploads binary image file instead of imageUrl', async () => {
+  const fetchBefore = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    if (String(url).includes('/api/proxy-image')) {
+      return new Response(new Uint8Array([137, 80, 78, 71]), {
+        status: 200,
+        headers: { 'content-type': 'image/png' },
+      });
+    }
+    return new Response(JSON.stringify({ ok: true, images: ['data:image/png;base64,AAAA'] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+  try {
+    const out = await m.inpaint({
+      imageDataUrl: '/api/proxy-image?url=https%3A%2F%2Fexample.com%2Fart.png',
+      prompt: '改成星空背景',
+      useServerPreset: true,
+    });
+    assert.deepEqual(out, ['data:image/png;base64,AAAA']);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].url, '/api/proxy-image?url=https%3A%2F%2Fexample.com%2Fart.png');
+    const form = calls[1].init.body;
+    assert.ok(form instanceof FormData);
+    assert.equal(form.get('imageUrl'), null);
+    assert.ok(form.get('image') instanceof Blob);
+  } finally {
+    globalThis.fetch = fetchBefore;
+  }
 });

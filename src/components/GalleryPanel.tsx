@@ -29,7 +29,19 @@ function readTokens(): Record<string, string> {
  * Lists use a 640px thumbnail. A failed thumbnail degrades once to the existing
  * image proxy; zoom always opens the original, independently of this fallback.
  */
-const GalleryImage = memo(function GalleryImage({ id, url, alt }: { id: number | string; url: string; alt: string }) {
+const GalleryImage = memo(function GalleryImage({
+  id,
+  url,
+  alt,
+  characterName,
+  animated,
+}: {
+  id: number | string;
+  url: string;
+  alt: string;
+  characterName?: string;
+  animated: boolean;
+}) {
   const [failed, setFailed] = useState(false);
   const proxied = galleryImageProxyUrl(url);
   return (
@@ -39,6 +51,11 @@ const GalleryImage = memo(function GalleryImage({ id, url, alt }: { id: number |
         alt={alt}
         loading="lazy"
         decoding="async"
+        data-inpaint-type={animated ? undefined : 'gallery'}
+        data-inpaint-src={animated ? undefined : proxied}
+        data-inpaint-style={animated ? undefined : alt}
+        data-inpaint-character={animated || !characterName ? undefined : characterName}
+        data-no-inpaint={animated ? '' : undefined}
         onError={() => setFailed(true)}
         className="h-full w-full object-contain"
       />
@@ -132,7 +149,7 @@ export const GalleryPanel = memo(function GalleryPanel() {
   }, []);
 
   return (
-    <section className="glass p-6">
+    <section className="glass p-6" data-inpaint-zone="gallery">
       <div className="flex items-center justify-between gap-3">
         <div>
           <SectionHeader title="画廊 · 生成作品" />
@@ -179,7 +196,14 @@ export const GalleryPanel = memo(function GalleryPanel() {
               key={row.id}
               className="group relative overflow-hidden rounded-xl border border-zzz-text/10 bg-zzz-text/[0.03]"
             >
-              <GalleryImage key={row.image_url} id={row.id} url={row.image_url} alt={row.style} />
+              <GalleryImage
+                key={row.image_url}
+                id={row.id}
+                url={row.image_url}
+                alt={row.style}
+                characterName={row.character_name}
+                animated={isGifImage(row.image_url) || isAnimatedWebpUrl(row.image_url)}
+              />
               <div className="p-2 font-mono text-[10px] text-zzz-text/55 leading-relaxed">
                 <div className="text-zzz-primary/80 truncate">{row.style}{isGifImage(row.image_url) ? ' · GIF 动画' : isAnimatedWebpUrl(row.image_url) ? ' · WebP 动画' : ''}</div>
                 {row.character_name && <div>角色：{row.character_name}</div>}

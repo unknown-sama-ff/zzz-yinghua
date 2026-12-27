@@ -224,7 +224,7 @@ export function buildTourSteps(ctx: TourContextId): readonly TourStep[] {
         {
           id: 'yinghua-viewer',
           title: '分层影画鉴赏 & 局部修图',
-          body: '出图后可在下方绝区零风格查看器中逐块点亮 01–06 区域并导出合成图；若想微调局部细节，点右下角局部编辑按钮即可涂抹重绘。随时点灯泡可重播。',
+          body: '出图后可在下方绝区零风格查看器中逐块点亮 01–06 区域并导出合成图；若想微调局部细节，点左下角「编辑图片」按钮即可涂抹重绘。随时点灯泡可重播。',
           selectors: ['[data-tour="yinghua-viewer"]', '#yinghua-current-stage'],
         },
       ];
@@ -246,7 +246,7 @@ export function buildTourSteps(ctx: TourContextId): readonly TourStep[] {
         {
           id: 'poster-run',
           title: '一键生成并支持局部编辑',
-          body: '生成时优先使用角色三视图（未生成则自动回退到主立绘）。成图后可下载、保存到画廊，或点右下角按钮涂抹重绘局部细节。',
+          body: '生成时优先使用角色三视图（未生成则自动回退到主立绘）。成图后可下载、保存到画廊，或点左下角「编辑图片」按钮涂抹重绘局部细节。',
           selectors: ['[data-tour="poster-run"]'],
         },
         {
@@ -368,7 +368,7 @@ export function buildTourSteps(ctx: TourContextId): readonly TourStep[] {
         {
           id: 'gallery-inpaint',
           title: '看中好图？支持局部编辑或拼图',
-          body: '画廊作品会自动进入「美图拼图」图池；点右下角局部编辑按钮还可以选中画廊图片进入涂抹重绘。',
+          body: '画廊作品会自动进入「美图拼图」图池；点左下角「编辑图片」按钮还可以选中画廊图片进入涂抹重绘，完成后下载或另存到画廊。',
           selectors: ['.studio-edit-button', '.studio-page-intro'],
         },
         {

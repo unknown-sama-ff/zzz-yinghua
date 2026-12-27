@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useInpaintStore } from '../../store/useInpaintStore';
 import { MaskHistory } from '../../lib/maskCanvas';
+import { API_BASE } from '../../lib/apiBase';
 import { useShallow } from 'zustand/react/shallow';
 
 export function CanvasEditor() {
@@ -150,6 +151,9 @@ export function CanvasEditor() {
     rectStartRef.current = null; rectPreviewRef.current = null; lastPosRef.current = null;
     cancelScheduledRedraw();
     const img = new Image();
+    if (currentVersionUrl.startsWith('/') || (API_BASE && currentVersionUrl.startsWith(`${API_BASE}/`))) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => {
       if (cancelled) return;
       originalImgRef.current = img;

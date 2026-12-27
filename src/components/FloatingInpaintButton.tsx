@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { createPortal } from 'react-dom';
 import { useInpaintStore } from '../store/useInpaintStore';
 
 import { useViewerStore } from '../store/useViewerStore';
@@ -8,21 +9,21 @@ export const FloatingInpaintButton = memo(function FloatingInpaintButton() {
   const setIsSelecting = useInpaintStore((s) => s.setIsSelecting);
   const viewerFullscreen = useViewerStore((s) => s.viewerFullscreen);
 
-  return (
+  const button = (
     <button
       onClick={() => setIsSelecting(!isSelecting)}
       aria-pressed={isSelecting}
       data-selecting={isSelecting}
       className={`
         studio-edit-button
-        fixed bottom-6 left-6 z-50
+        fixed bottom-6 left-6 ${isSelecting ? 'z-[120]' : 'z-50'}
         flex h-10 items-center gap-2 rounded-full px-4
         font-mono text-xs font-medium tracking-wide
         backdrop-blur-md
         transition-all duration-300
         ${viewerFullscreen ? 'hidden' : ''}
         ${isSelecting
-          ? 'bg-[var(--zzz-primary)] text-white shadow-[0_0_32px_var(--zzz-primary)] scale-110'
+          ? 'bg-[var(--zzz-primary)] text-[var(--zzz-text-on)] shadow-[0_0_32px_var(--zzz-primary)] scale-110'
           : 'bg-[var(--zzz-ink)]/80 text-[var(--zzz-primary)] border border-[var(--zzz-text)]/20 hover:border-[var(--zzz-primary)]/60 hover:shadow-[0_0_20px_var(--zzz-primary)]'
         }
       `}
@@ -49,4 +50,6 @@ export const FloatingInpaintButton = memo(function FloatingInpaintButton() {
       )}
     </button>
   );
+
+  return isSelecting && typeof document !== 'undefined' ? createPortal(button, document.body) : button;
 });

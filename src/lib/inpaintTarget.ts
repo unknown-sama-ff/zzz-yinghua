@@ -74,16 +74,22 @@ export function resolveInpaintElementTarget(image: HTMLImageElement): InpaintTar
   const type = image.getAttribute('data-inpaint-type');
   const index = image.getAttribute('data-inpaint-index');
   const slot = image.getAttribute('data-inpaint-slot-id');
+  const sourceUrl = image.getAttribute('data-inpaint-src') || image.src;
+  if (type === 'gallery' || zone === 'gallery') {
+    const characterName = image.getAttribute('data-inpaint-character')?.trim() || undefined;
+    const style = image.getAttribute('data-inpaint-style')?.trim() || undefined;
+    return { url: sourceUrl, type: 'gallery', ...(characterName ? { characterName } : {}), ...(style ? { style } : {}) };
+  }
   if (type === 'yinghua' || type === 'yinghua-draft' || type === 'three-view' || type === 'poster' || type === 'costume' || type === 'upload') {
-    return resolveInpaintTarget(image.src, zone, {
+    return resolveInpaintTarget(sourceUrl, zone, {
       type,
       ...(index !== null ? { index: Number(index) } : {}),
       ...(slot !== null && ['1', '2', '3'].includes(slot) ? { slotId: Number(slot) as YinghuaStyleId } : {}),
     });
   }
   // Unmarked images inside 04 are addon references, not writable results.
-  if (zone === 'yinghua') return { url: image.src, type: 'preview' };
-  return resolveInpaintTarget(image.src, zone);
+  if (zone === 'yinghua') return { url: sourceUrl, type: 'preview' };
+  return resolveInpaintTarget(sourceUrl, zone);
 }
 
 export function inpaintTargetLabel(target: InpaintTarget): string {
@@ -97,6 +103,7 @@ export function inpaintTargetLabel(target: InpaintTarget): string {
     case 'costume': return '换装三视图';
     case 'three-view': return '三视图图片';
     case 'upload': return '角色主立绘';
+    case 'gallery': return target.characterName ? `画廊作品 · ${target.characterName}` : '画廊作品';
     default: return '当前预览图片';
   }
 }

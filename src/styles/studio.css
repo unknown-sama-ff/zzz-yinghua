@@ -173,7 +173,7 @@ body:has(.studio-dialog[open]) { overflow: hidden; }
 .studio-dialog #personal-alipay-qr { position: static; transform: none; margin: 16px 0 0; display: none; visibility: visible; opacity: 1; }
 .studio-dialog #personal-alipay-qr[data-open='true'] { display: block; }
 .studio-app .studio-edit-button { color: var(--studio-highlight); background: var(--zzz-ink); border: 1px solid var(--studio-rule); box-shadow: none; }
-.studio-app .studio-edit-button[data-selecting='true'] { color: var(--zzz-text-on); background: var(--zzz-primary); border-color: var(--zzz-primary); }
+.studio-edit-button[data-selecting='true'] { color: var(--zzz-text-on); background: var(--zzz-primary); border-color: var(--zzz-primary); }
 
 /* Keep all tool links reachable as new tools join the workbench. */
 @media (max-width: 1280px) {

@@ -270,15 +270,45 @@ export async function inpaint(params: {
     }
   }
 
+  function isClientFetchableImageUrl(url: string): boolean {
+    if (url.startsWith('/') || url.startsWith('blob:')) return true;
+    if (API_BASE && url.startsWith(`${API_BASE}/`)) return true;
+    if (typeof window === 'undefined' || !/^https?:\/\//i.test(url)) return false;
+    try {
+      return new URL(url).origin === window.location.origin;
+    } catch {
+      return false;
+    }
+  }
+
+  function extensionForMime(mime: string): string {
+    const clean = mime.split(';')[0].trim().toLowerCase();
+    if (clean === 'image/jpeg' || clean === 'image/jpg') return 'jpg';
+    if (clean === 'image/webp') return 'webp';
+    return 'png';
+  }
+
   const form = new FormData();
-  if (/^https?:\/\//i.test(imageDataUrl)) {
-    form.append('imageUrl', imageDataUrl);
-  } else {
+  if (imageDataUrl.startsWith('data:')) {
     const { base64: imageBase64, mime: imageMime } = parseDataUrl(imageDataUrl);
     const imageBytes = base64ToUint8Array(imageBase64);
     const imageBlob = new Blob([imageBytes as BlobPart], { type: imageMime });
-    const imageExt = imageMime === 'image/jpeg' || imageMime === 'image/jpg' ? 'jpg' : 'png';
-    form.append('image', imageBlob, `image.${imageExt}`);
+    form.append('image', imageBlob, `image.${extensionForMime(imageMime)}`);
+  } else if (isClientFetchableImageUrl(imageDataUrl)) {
+    let imageBlob: Blob;
+    try {
+      const response = await fetch(imageDataUrl);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      imageBlob = await response.blob();
+    } catch {
+      throw new ApiError('INVALID_INPUT', '无法读取待编辑的原图，请重试');
+    }
+    const imageMime = imageBlob.type || 'image/png';
+    form.append('image', imageBlob, `image.${extensionForMime(imageMime)}`);
+  } else if (/^https?:\/\//i.test(imageDataUrl)) {
+    form.append('imageUrl', imageDataUrl);
+  } else {
+    throw new ApiError('INVALID_INPUT', '图片格式无效，请重新选择图片后重试');
   }
 
   const request = withDenoise({ provider, prompt }, params.denoiseEnabled ?? useProviderStore.getState().denoiseEnabled);
