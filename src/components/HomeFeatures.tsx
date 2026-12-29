@@ -65,7 +65,7 @@ export function HomeFeatures() {
     const observer = new IntersectionObserver(([entry]) => {
       visible = entry.isIntersecting;
       if (visible) { setShowPieces(true); schedule(); }
-    }, { rootMargin: '150px' });
+    }, { rootMargin: '400px 0px' });
     observer.observe(node);
     window.addEventListener('scroll', schedule, { passive: true });
     window.addEventListener('resize', schedule);
@@ -99,8 +99,8 @@ export function HomeFeatures() {
           onPointerLeave={resetMotion} onPointerCancel={resetMotion}>
           <div ref={frame} className="feature-portrait-frame">
             <div className="feature-portrait-art" role="img" aria-label="晶莹海境中的人鱼乐章，完整呈现长发、鱼尾、薄纱鳍和配饰">
-              {mode === '2.5D视觉' ? layers.map((layer) => <img key={layer.name} src={layer.src} alt="" width="941" height="1672" loading="lazy" decoding="async" />)
-                : <img src={original} alt="" width="941" height="1672" loading="lazy" decoding="async" />}
+              {showPieces && (mode === '2.5D视觉' ? layers.map((layer) => <img key={layer.name} src={layer.src} alt="" width="941" height="1672" loading="lazy" decoding="async" />)
+                : <img src={original} alt="" width="941" height="1672" loading="lazy" decoding="async" />)}
             </div>
             {showPieces && <PuzzleFragments />}
           </div>
