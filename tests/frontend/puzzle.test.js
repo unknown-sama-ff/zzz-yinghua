@@ -183,7 +183,7 @@ test('every gallery style participates, duplicate and missing images are exclude
 test('older gallery pages participate and failed or repeated pages terminate', async () => {
   const offsets = [];
   const images = await loadPuzzleGallery(async ({ limit, offset }) => {
-    assert.equal(limit, 200); offsets.push(offset);
+    assert.equal(limit, 1000); offsets.push(offset);
     return offset === 0 ? { rows: [row(1, '三视图'), row(2, '剪影版')], hasMore: true } : { rows: [row(3, '自由创作')], hasMore: false };
   });
   assert.deepEqual(offsets, [0, 2]); assert.deepEqual(images.map((image) => image.id), [1, 2, 3]);

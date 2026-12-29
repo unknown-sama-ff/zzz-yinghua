@@ -17,7 +17,7 @@ export async function loadPuzzleGallery(
   const ids = new Set<string>();
   let offset = 0;
   while (true) {
-    const page = await listPage({ limit: 200, offset });
+    const page = await listPage({ limit: 1000, offset });
     const fresh = page.rows.filter((row) => !ids.has(String(row.id)));
     for (const row of fresh) ids.add(String(row.id));
     rows.push(...fresh);
