@@ -26,9 +26,22 @@ const PromptImage = memo(function PromptImage({ url, alt }: { url: string; alt: 
   </figure>;
 });
 
+function PromptGallerySearch({ setQuery }: { setQuery: (query: string) => void }) {
+  const [queryInput, setQueryInput] = useState('');
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setQuery(queryInput.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [queryInput, setQuery]);
+
+  return <label className="flex-1">
+    <span className="sr-only">搜索标题或提示词</span>
+    <input id="prompt-gallery-search" value={queryInput} onChange={(event) => setQueryInput(event.target.value)} placeholder="搜索标题或提示词" className="w-full rounded border border-zzz-text/15 bg-black/25 px-3 py-2.5 text-sm text-zzz-text placeholder:text-zzz-text/35 focus:outline-none focus:ring-2 focus:ring-zzz-cyan/40" />
+  </label>;
+}
+
 export const PromptGalleryPanel = memo(function PromptGalleryPanel() {
   const [rows, setRows] = useState<PromptGalleryRow[]>([]);
-  const [queryInput, setQueryInput] = useState('');
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<PromptCategory | ''>('');
   const [hasMore, setHasMore] = useState(false);
@@ -37,11 +50,6 @@ export const PromptGalleryPanel = memo(function PromptGalleryPanel() {
   const [error, setError] = useState('');
   const [tokens, setTokens] = useState<Record<string, string>>(readPromptTokens);
   const [deleting, setDeleting] = useState<string | null>(null);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setQuery(queryInput.trim()), 250);
-    return () => window.clearTimeout(timer);
-  }, [queryInput]);
 
   const load = useCallback(async (append = false) => {
     if (append) setLoadingMore(true); else setLoading(true);
@@ -77,7 +85,7 @@ export const PromptGalleryPanel = memo(function PromptGalleryPanel() {
   return <section id="prompt-gallery" className="border-t border-zzz-text/15 py-7 sm:py-9">
     {heading}
     <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
-      <label className="flex-1"><span className="sr-only">搜索标题或提示词</span><input id="prompt-gallery-search" value={queryInput} onChange={(event) => setQueryInput(event.target.value)} placeholder="搜索标题或提示词" className="w-full rounded border border-zzz-text/15 bg-black/25 px-3 py-2.5 text-sm text-zzz-text placeholder:text-zzz-text/35 focus:outline-none focus:ring-2 focus:ring-zzz-cyan/40" /></label>
+      <PromptGallerySearch setQuery={setQuery} />
       <div role="group" aria-label="提示词分类" className="flex gap-1.5 overflow-x-auto pb-1">{(['', ...PROMPT_CATEGORIES] as const).map((item) => <button key={item || 'all'} type="button" aria-pressed={category === item} onClick={() => setCategory(item)} className={`glass-btn shrink-0 px-2.5 py-2 text-xs ${category === item ? 'text-zzz-cyan' : 'text-zzz-text/55'}`}>{item || '全部'}</button>)}</div>
     </div>
 
