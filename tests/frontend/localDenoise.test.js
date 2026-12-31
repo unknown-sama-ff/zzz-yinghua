@@ -115,6 +115,30 @@ test('periodic FFT solver matches the pinned NumPy L0 oracle', () => {
   for (let i = 0; i < expected.length; i++) assert.ok(Math.abs(output[i] - expected[i]) < 1e-10, `oracle mismatch at ${i}`);
 });
 
+test('periodic FFT treats rows and columns consistently on narrow and rectangular tiles', () => {
+  const pixel = Float64Array.of(.125, .25, .5);
+  assert.deepEqual(l0SmoothPeriodic(pixel, 1, 1, .001), pixel);
+  for (const [width, height] of [[1, 256], [8, 32], [64, 4]]) {
+    const input = new Float64Array(width * height * 3);
+    const transposed = new Float64Array(input.length);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      for (let c = 0; c < 3; c++) {
+        const value = .25 + .4 * Number(x + y > 7) + .015 * Math.sin(x * 3 + y * 2 + c);
+        input[(y * width + x) * 3 + c] = value;
+        transposed[(x * height + y) * 3 + c] = value;
+      }
+    }
+    const output = l0SmoothPeriodic(input, width, height, .001);
+    const other = l0SmoothPeriodic(transposed, height, width, .001);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      for (let c = 0; c < 3; c++) {
+        const delta = output[(y * width + x) * 3 + c] - other[(x * height + y) * 3 + c];
+        assert.ok(Math.abs(delta) < 1e-10, `${width}x${height} mismatch at (${x},${y}), channel ${c}`);
+      }
+    }
+  }
+});
+
 test('correlated fish-scale texture is flattened across tile overlaps', () => {
   const width = 384, height = 224;
   const clean = image(width, height, (x, y) => x > y + 100 ? [190, 150, 130] : [100, 130, 170]);

@@ -31,6 +31,13 @@ function reflect(value: number, extent: number): number {
   return position < extent ? position : period - position;
 }
 
+function butterfly(data: Float64Array, a: number, b: number, cosine: number, sine: number): void {
+  const real = data[b] * cosine - data[b + 1] * sine;
+  const imaginary = data[b] * sine + data[b + 1] * cosine;
+  data[b] = data[a] - real; data[b + 1] = data[a + 1] - imaginary;
+  data[a] += real; data[a + 1] += imaginary;
+}
+
 class FourierAxis {
   readonly reverse: Uint16Array;
   readonly cosine: Float64Array;
@@ -47,15 +54,20 @@ class FourierAxis {
     }
   }
 
-  transform(data: Float64Array, offset: number, stride: number, inverse: boolean): void {
+  // Each FFT position is a contiguous block of interleaved complex values.
+  // For a horizontal transform it holds one pixel. For the vertical pass it
+  // holds a full row, so all columns share each twiddle and scan linearly.
+  transform(data: Float64Array, offset: number, blockSize: number, inverse: boolean): void {
     const size = this.size;
     for (let i = 0; i < size; i++) {
       const reverse = this.reverse[i];
       if (reverse <= i) continue;
-      const a = offset + i * stride, b = offset + reverse * stride;
-      const real = data[a], imaginary = data[a + 1];
-      data[a] = data[b]; data[a + 1] = data[b + 1];
-      data[b] = real; data[b + 1] = imaginary;
+      const a = offset + i * blockSize, b = offset + reverse * blockSize;
+      for (let k = 0; k < blockSize; k++) {
+        const value = data[a + k];
+        data[a + k] = data[b + k];
+        data[b + k] = value;
+      }
     }
     for (let span = 2; span <= size; span *= 2) {
       const half = span / 2, frequencyStep = size / span;
@@ -64,11 +76,12 @@ class FourierAxis {
           const frequency = j * frequencyStep;
           const cosine = this.cosine[frequency];
           const sine = inverse ? this.sine[frequency] : -this.sine[frequency];
-          const a = offset + (start + j) * stride, b = a + half * stride;
-          const real = data[b] * cosine - data[b + 1] * sine;
-          const imaginary = data[b] * sine + data[b + 1] * cosine;
-          data[b] = data[a] - real; data[b + 1] = data[a + 1] - imaginary;
-          data[a] += real; data[a + 1] += imaginary;
+          const a = offset + (start + j) * blockSize, b = a + half * blockSize;
+          if (blockSize === 2) {
+            butterfly(data, a, b, cosine, sine);
+          } else {
+            for (let k = 0; k < blockSize; k += 2) butterfly(data, a + k, b + k, cosine, sine);
+          }
         }
       }
     }
@@ -78,7 +91,7 @@ class FourierAxis {
 function transform2d(data: Float64Array, horizontal: FourierAxis, vertical: FourierAxis, inverse: boolean): void {
   const width = horizontal.size, height = vertical.size;
   for (let y = 0; y < height; y++) horizontal.transform(data, y * width * 2, 2, inverse);
-  for (let x = 0; x < width; x++) vertical.transform(data, x * 2, width * 2, inverse);
+  vertical.transform(data, 0, width * 2, inverse);
   if (inverse) {
     const scale = 1 / (width * height);
     for (let i = 0; i < data.length; i++) data[i] *= scale;
