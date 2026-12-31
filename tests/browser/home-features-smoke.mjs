@@ -34,7 +34,7 @@ try {
     vite = await createServer({ server: { host: address.hostname, port: Number(address.port), strictPort: true }, clearScreen: false });
     await vite.listen();
   }
-  const context = await browser.newContext({ viewport: { width: 1440, height: 1100 }, reducedMotion: 'no-preference' });
+  const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, reducedMotion: 'no-preference' });
   await context.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname; apiCalls.push(path);
     return route.fulfill({ json: { ok: true, rows: [], hasMore: false, sponsors: [], presetQualityOptions: ['auto'] } });
@@ -42,7 +42,13 @@ try {
   const page = await context.newPage();
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('response', (response) => { if (response.status() >= 400 && !response.url().includes('/api/')) failedAssets.push(response.url()); });
+  const mermaidRequests = [];
+  page.on('request', (request) => { if (request.url().includes('mermaid-demo-')) mermaidRequests.push(request.url()); });
   await page.goto(base);
+  await page.locator('.feature-scroll-track').waitFor();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.deepEqual(mermaidRequests, [], 'offscreen artwork stays unloaded before scrolling');
+  await page.setViewportSize({ width: 1440, height: 1100 });
   const memes = page.locator('.home-memes');
   await memes.scrollIntoViewIfNeeded();
   await page.waitForFunction(() => document.querySelector('.home-meme-art img')?.naturalWidth > 0);
