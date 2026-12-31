@@ -144,16 +144,34 @@ export async function saveGalleryItem({ imageBase64, style, characterName, promp
  * read through this proxy — browsers in some regions can't reach *.supabase.co
  * reliably, and mini program request domains can't whitelist it at all.
  */
-export async function listGallery(limit = 20, offset = 0, { puzzle = false, client } = {}) {
+async function readGalleryPage(limit, offset, { puzzle = false, client }) {
   const supabase = client ?? await db();
-  const result = await supabase
-    .from('gallery')
-    .select(puzzle ? 'id, image_url, style, character_name, created_at' : 'id, image_url, style, character_name, prompt, provider, created_at')
-    .order('created_at', { ascending: false })
-    .range(offset, offset + limit - 1);
+  const table = supabase.from('gallery');
+  const query = puzzle
+    ? table.select('id, image_url, style, character_name, created_at', { count: 'exact' })
+    : table.select('id, image_url, style, character_name, prompt, provider, created_at');
+  query.order('created_at', { ascending: false });
+  if (puzzle) query.order('id', { ascending: false });
+  const result = await query.range(offset, offset + limit - 1);
   const rows = ensureOk(result, '查询画廊失败');
   galleryThumbnails.remember(rows);
-  return rows;
+  // A PostgREST row cap can make even a non-final page short. When the
+  // total is unavailable, follow puzzle pages until an empty one arrives.
+  const hasMore = puzzle
+    ? rows.length > 0 && (!Number.isInteger(result.count) || offset + rows.length < result.count)
+    : rows.length === limit;
+  return { rows, hasMore };
+}
+
+export async function listGallery(limit = 20, offset = 0, options = {}) {
+  return (await readGalleryPage(limit, offset, options)).rows;
+}
+
+export function listGalleryPage(query, client) {
+  const puzzle = query.purpose === 'puzzle';
+  const limit = Math.min(puzzle ? 1000 : 200, Math.max(1, Number(query.limit) || 60));
+  const offset = Math.max(0, Number(query.offset) || 0);
+  return readGalleryPage(limit, offset, { puzzle, client });
 }
 
 /** Public metadata only; the layer service validates the id and image URL. */

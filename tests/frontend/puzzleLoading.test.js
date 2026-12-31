@@ -48,10 +48,25 @@ test('puzzle catalogue requests omit heavyweight prompt metadata while ordinary 
     return { ok: true, json: async () => ({ ok: true, rows: [row(1)], hasMore: false }) };
   };
   const rows = await loadPuzzleGallery();
-  assert.ok(urls[0].endsWith('/gallery?limit=200&offset=0&purpose=puzzle'));
+  assert.ok(urls[0].endsWith('/gallery?limit=1000&offset=0&purpose=puzzle'));
   assert.equal(rows[0].prompt, ''); assert.equal(rows[0].provider, '');
   await listGalleryPage({ limit: 20, offset: 2 });
   assert.ok(urls[1].endsWith('/gallery?limit=20&offset=2'));
+});
+
+test('large puzzle pools retry from scratch after a dropped page and cache all 10000 images', async () => {
+  const rows = Array.from({ length: 10000 }, (_, i) => row(i + 1));
+  let requests = 0;
+  const pool = createPuzzleGalleryPool(() => loadPuzzleGallery(async ({ offset, limit }) => {
+    if (++requests === 2) throw new Error('offline');
+    const end = offset + limit;
+    return { rows: rows.slice(offset, end), hasMore: end < rows.length };
+  }));
+  await assert.rejects(pool.get(), /offline/);
+  const complete = await pool.get();
+  assert.deepEqual(complete, rows);
+  assert.equal(await pool.get(), complete);
+  assert.equal(requests, 12);
 });
 
 function imageEnvironment(t) {

@@ -60,7 +60,7 @@ import {
   verifyAndDecryptNotify,
 } from './payments/wechat.js';
 import { parseSponsorName } from './payments/sponsorName.js';
-import { GalleryStorageError, deleteGalleryItem, galleryThumbnails, getGalleryImage, listGallery, saveGalleryItem } from './gallery.js';
+import { GalleryStorageError, deleteGalleryItem, galleryThumbnails, getGalleryImage, listGalleryPage, saveGalleryItem } from './gallery.js';
 import { GalleryThumbnailError } from './lib/galleryThumbnails.js';
 import { PromptGalleryError, deletePrompt, listPrompts, savePrompt } from './promptGallery.js';
 import { createImageToPromptHandler } from './imageToPrompt.js';
@@ -1166,13 +1166,9 @@ app.get('/api/gallery/:id/thumbnail', imageRateLimit, async (req, res) => {
 });
 
 app.get('/api/gallery', rateLimit, async (req, res) => {
-  const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 60));
-  const offset = Math.max(0, Number(req.query.offset) || 0);
   try {
-    const rows = await listGallery(limit, offset, { puzzle: req.query.purpose === 'puzzle' });
-    // A full page implies there may be more; the client stops paging once a
-    // short page comes back, so no extra count query is needed.
-    return res.json({ ok: true, rows, hasMore: rows.length === limit });
+    const { rows, hasMore } = await listGalleryPage(req.query);
+    return res.json({ ok: true, rows, hasMore });
   } catch (error) {
     if (error instanceof GalleryStorageError) return fail(res, 503, 'PAYMENT_NOT_CONFIGURED', error.message);
     console.error('[gallery/list] unexpected error:', error?.message || error);

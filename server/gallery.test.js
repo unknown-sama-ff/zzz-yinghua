@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import sharp from 'sharp';
 import { once } from 'node:events';
-import { deleteGalleryItem, galleryThumbnails, listGallery, saveGalleryItem } from './gallery.js';
+import { deleteGalleryItem, galleryThumbnails, listGallery, listGalleryPage, saveGalleryItem } from './gallery.js';
 
 const bytes = await sharp({ create: { width: 1200, height: 800, channels: 3, background: '#9275b0' } }).png().toBuffer();
 const input = { imageBase64: bytes.toString('base64'), style: '海报版', deleteToken: 'gallery-test-delete-token' };
@@ -13,17 +13,47 @@ test('puzzle catalogues read every style but skip prompt/provider data without c
   const calls = [];
   const client = { from: (table) => {
     assert.equal(table, 'gallery');
-    return { select: (fields) => ({ order: (field, options) => ({ range: async (start, end) => {
-      calls.push({ fields, field, options, start, end });
-      return { data: [], error: null };
-    } }) }) };
+    return { select(fields, options) {
+      const order = [];
+      return {
+        order(field, options) { order.push([field, options]); return this; },
+        async range(start, end) {
+          calls.push({ fields, options, order, start, end });
+          return { data: [], error: null };
+        },
+      };
+    } };
   } };
   await listGallery(200, 400, { puzzle: true, client });
   await listGallery(60, 0, { client });
   assert.equal(calls[0].fields, 'id, image_url, style, character_name, created_at');
   assert.equal(calls[0].start, 400); assert.equal(calls[0].end, 599);
-  assert.equal(calls[0].field, 'created_at'); assert.deepEqual(calls[0].options, { ascending: false });
+  assert.deepEqual(calls[0].order, [['created_at', { ascending: false }], ['id', { ascending: false }]]);
+  assert.deepEqual(calls[0].options, { count: 'exact' });
+  assert.equal(calls[1].options, undefined);
+  assert.deepEqual(calls[1].order, [['created_at', { ascending: false }]]);
   assert.equal(calls[1].fields, 'id, image_url, style, character_name, prompt, provider, created_at');
+});
+
+test('puzzle pagination handles smaller database caps, exact boundaries and missing totals', async () => {
+  const rows = Array.from({ length: 10000 }, (_, i) => ({ id: i + 1 }));
+  let cap = 1000, count = rows.length;
+  const client = {
+    from() { return this; }, select() { return this; }, order() { return this; },
+    async range(start, end) {
+      return { data: rows.slice(start, Math.min(end + 1, start + cap)), count };
+    },
+  };
+  const page = (offset) => listGalleryPage({ purpose: 'puzzle', limit: '9999', offset: String(offset) }, client);
+  assert.equal((await listGalleryPage({ limit: '9999' }, client)).rows.length, 200);
+  assert.equal((await page(0)).rows.length, 1000);
+  assert.equal((await page(9000)).hasMore, false);
+  cap = 400;
+  assert.equal((await page(9200)).hasMore, true);
+  assert.equal((await page(9600)).hasMore, false);
+  count = null;
+  assert.equal((await page(9600)).hasMore, true);
+  assert.equal((await page(10000)).hasMore, false);
 });
 function storage({ uploadFailure, insertFailure } = {}) {
   const uploaded = [], removed = []; let saved;
