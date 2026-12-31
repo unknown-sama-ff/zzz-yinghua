@@ -1,6 +1,5 @@
-// 小程序 API 基址。生产环境必须指向你的 ICP 备案域名（如 https://api.zzz-yinghua.cn）。
-// 开发期可在微信开发者工具勾选「不校验合法域名」后指向任意 HTTPS 后端。
-export const API_BASE = 'https://zzz-yinghua-production.up.railway.app/api';
+// 云服务器的 HTTPS 接口。微信后台的服务器域名只填写主机地址，不带 /api。
+export const API_BASE = 'https://api.zzz-yinghua.asia/api';
 
 // 生成任务轮询（对齐 Web 端 src/lib/constants.ts）
 export const POLL_INTERVAL_MS = 3000;

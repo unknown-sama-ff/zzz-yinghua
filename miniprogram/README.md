@@ -38,10 +38,10 @@ miniprogram/
 ## 2. 一图流：依赖关系
 
 ```
-小程序 (miniprogram/)  ──HTTPS──▶  你的 ICP 备案域名 (api.zzz-yinghua.cn)
-                                        │  Nginx 反代
+小程序 (miniprogram/)  ──HTTPS──▶  api.zzz-yinghua.asia
+                                        │  Caddy 反代
                                         ▼
-                              Railway 后端 (server/index.js)
+                              云服务器后端 (server/index.js)
                                         │
         ┌───────────────┬───────────────┼────────────────┐
         ▼               ▼               ▼                ▼
@@ -50,63 +50,29 @@ miniprogram/
      asyncMode)       嵌缩略图)        /api/proxy-image
 ```
 
-关键点：小程序 `wx.request` 的合法域名必须是**开发者本人 ICP 备案的 HTTPS 域名**，因此 `*.up.railway.app`、`*.supabase.co` 都不能直接出现在小程序里——所有请求与图片都收口到你的备案域名，再反代到后端。
+小程序通过同一个 HTTPS 域名请求接口、上传文件和读取代理图片。
 
 ---
 
-## 3. 开发期快速跑通（无需备案域名）
+## 3. 开发期验证
 
-1. 安装 [微信开发者工具](https://developers.weixin.qq.com/miniprogram/dev/devtools/download.html)。
-2. 打开项目：开发者工具 →「导入项目」→ 目录选本仓库的 `miniprogram/`。
-3. 若还没有小程序 AppID，可先选「测试号」，或在 `project.config.json` 把 `appid` 改为你的 AppID（默认为 `touristappid` 游客模式）。
-4. **关键**：右上角「详情」→「本地设置」→ 勾选 **「不校验合法域名、web-view（业务域名）、TLS 版本以及 HTTPS 证书」**。这样开发期即可请求 Railway 后端（`miniprogram/utils/constants.ts` 里的 `API_BASE`）。
-5. 编译后从「工作台」页走通：选图 → 生成三视图 → 三风格 → 查看/保存。
-
-> 后端需先部署到 Railway 并配置好环境变量（见 §5）。本地起后端也行，但 `API_BASE` 得改成你的本地地址且 DevTools 需能访问。
+1. 用微信开发者工具导入本仓库的 `miniprogram/` 目录。默认的 `touristappid` 供游客模式使用。
+2. 检查 `utils/constants.ts` 的 `API_BASE`。当前地址为 `https://api.zzz-yinghua.asia/api`，访问其下的 `/health` 应返回 `ok: true`。
+3. 打开工作台、画廊和我的订单。使用真实账号之前，先核对下方登录和支付配置。生成会消耗服务端额度。
 
 ---
 
-## 4. 正式发布：备案域名（硬性前提）
+## 4. 正式发布前核对
 
-小程序生产环境的 `request` / `uploadFile` / `downloadFile` 合法域名必须：
-
-- **HTTPS**
-- **ICP 备案**（中国大陆）
-- 归属于小程序主体（企业/个体户认证主体）
-
-当前后端在 `*.up.railway.app` 上，**无法备案**。因此需要：
-
-1. 注册一个域名（如 `api.zzz-yinghua.cn`），在国内云服务商（阿里云/腾讯云）完成 ICP 备案（通常 2–4 周）。
-2. 用 Nginx 反代到 Railway 后端（`proxy_pass https://zzz-yinghua-production.up.railway.app`），示例：
-
-```nginx
-server {
-  listen 443 ssl http2;
-  server_name api.zzz-yinghua.cn;
-
-  ssl_certificate     /etc/nginx/certs/api.zzz-yinghua.cn.pem;
-  ssl_certificate_key /etc/nginx/certs/api.zzz-yinghua.cn.key;
-
-  location /api/ {
-    proxy_pass https://zzz-yinghua-production.up.railway.app;
-    proxy_http_version 1.1;
-    proxy_set_header Host zzz-yinghua-production.up.railway.app;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    client_max_body_size 20m;                 # 支持 10MB+ 图片上传
-    proxy_read_timeout 360s;                  # 匹配 UPSTREAM_TIMEOUT_MS(300s)
-  }
-}
-```
-
-3. 把 `miniprogram/utils/constants.ts` 的 `API_BASE` 改为 `https://api.zzz-yinghua.cn/api`。
-4. 微信公众平台 →「开发管理」→「开发设置」→「服务器域名」，把 `https://api.zzz-yinghua.cn` 加入 **request / uploadFile / downloadFile** 合法域名。
-5. 微信支付回调 `WECHAT_NOTIFY_URL` 指向 `https://api.zzz-yinghua.cn/api/payments/wechat/notify`。
+- 在微信公众平台核对小程序主体、备案情况和服务器域名。请求、上传和下载使用的主机地址为 `https://api.zzz-yinghua.asia`。
+- 使用对应的小程序 AppID 进行真机验证。后端单独配置登录和支付参数，密钥不要写入小程序。
+- 核对微信支付回调 `WECHAT_NOTIFY_URL` 是否指向 `https://api.zzz-yinghua.asia/api/payments/wechat/notify`。健康检查成功仅说明接口可达。
 
 ---
 
 ## 5. 后端配置
 
-### 5.1 环境变量（在 Railway 后端新增）
+### 5.1 环境变量（在 云服务器后端新增）
 
 小程序端不暴露 API Key，所有生成走 `useServerPreset`——因此后端需配好 AI 提供方密钥：`SEEDREAM_API_KEY` / `SEEDREAM_BASE_URL`、`OPENAI_API_KEY` / `OPENAI_BASE_URL`（见根 `.env.example`）。这些调用会消耗服务端预设免费额度（`PRESET_DAILY_CAP`，默认 200 次/日）。
 
@@ -176,7 +142,7 @@ sponsor 页 → wx.login 拿 code
 ## 9. 验收清单
 
 - [ ] DevTools 编译通过、tabBar 三个 tab 可切换
-- [ ] `miniprogram/utils/constants.ts` 的 `API_BASE` 指向可达后端
+- [x] `miniprogram/utils/constants.ts` 的 `API_BASE` 指向可达后端（2026-12-31 实测健康检查、画廊列表及图片代理均返回 HTTP 200）
 - [ ] 工作台选图 → 生成页三视图 → 三风格链式生成 → 结果页保存相册/画廊
 - [ ] 画廊页经代理加载缩略图
 - [ ] 真机 0.01 元微信支付成功、订单页显示已支付、后端回调入账
