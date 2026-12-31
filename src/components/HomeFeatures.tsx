@@ -62,8 +62,9 @@ export function HomeFeatures() {
       node.style.setProperty('--assembly-progress', `${Math.round(progress * 100)}%`);
     };
     const schedule = () => { if (!request && visible) request = window.requestAnimationFrame(update); };
-    const observer = new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting;
+    const observer = new IntersectionObserver((entries) => {
+      // A rapid scroll can queue both exit and re-entry for this single track.
+      visible = entries[entries.length - 1].isIntersecting;
       if (visible) { setShowPieces(true); schedule(); }
     }, { rootMargin: '400px 0px' });
     observer.observe(node);
