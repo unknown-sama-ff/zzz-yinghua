@@ -1,17 +1,98 @@
 import sharp from 'sharp';
 import { separateYinghuaTypography } from './typography.js';
 
-function dilateMatte(alpha, width, height, radius, threshold = 0) {
-  const count = width * height;
+export function dilateMatte(alpha, width, height, radius, threshold = 0) {
+  const count = width > 0 && height > 0 ? width * height : 0;
   const expanded = Buffer.alloc(count);
-  const horizontal = new Uint8Array(count);
-  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-    const i = y * width + x;
-    for (let dx = -radius; dx <= radius; dx++) if (x + dx >= 0 && x + dx < width && alpha[i + dx] > threshold) { horizontal[i] = 1; break; }
+  if (count === 0 || !(radius >= 0)) return expanded;
+  if (radius === 0) {
+    for (let i = 0; i < count; i++) {
+      if (alpha[i] > threshold) expanded[i] = 255;
+    }
+    return expanded;
   }
-  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-    const i = y * width + x;
-    for (let dy = -radius; dy <= radius; dy++) if (y + dy >= 0 && y + dy < height && horizontal[i + dy * width]) { expanded[i] = 255; break; }
+  const horizontal = new Uint8Array(count);
+  const rx = Math.min(radius, width - 1);
+  const addEnd = width - rx;
+  const remStart = rx + 1;
+  const splitHorizontal = remStart < addEnd;
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * width;
+    let active = 0;
+    for (let x = 0; x <= rx; x++) {
+      if (alpha[rowOff + x] > threshold) active++;
+    }
+    if (active > 0) horizontal[rowOff] = 1;
+    if (splitHorizontal) {
+      for (let x = 1; x < remStart; x++) {
+        if (alpha[rowOff + x + rx] > threshold) active++;
+        if (active > 0) horizontal[rowOff + x] = 1;
+      }
+      for (let x = remStart; x < addEnd; x++) {
+        if (alpha[rowOff + x + rx] > threshold) active++;
+        if (alpha[rowOff + x - remStart] > threshold) active--;
+        if (active > 0) horizontal[rowOff + x] = 1;
+      }
+      for (let x = addEnd; x < width; x++) {
+        if (alpha[rowOff + x - remStart] > threshold) active--;
+        if (active > 0) horizontal[rowOff + x] = 1;
+      }
+    } else {
+      for (let x = 1; x < width; x++) {
+        const addX = x + rx;
+        if (addX < width && alpha[rowOff + addX] > threshold) active++;
+        const remX = x - remStart;
+        if (remX >= 0 && alpha[rowOff + remX] > threshold) active--;
+        if (active > 0) horizontal[rowOff + x] = 1;
+      }
+    }
+  }
+  const ry = Math.min(radius, height - 1);
+  if (ry === 0) {
+    for (let x = 0; x < width; x++) {
+      if (horizontal[x]) expanded[x] = 255;
+    }
+    return expanded;
+  }
+  const colCount = new Int32Array(width);
+  for (let y = 0; y <= ry; y++) {
+    const rowOff = y * width;
+    for (let x = 0; x < width; x++) colCount[x] += horizontal[rowOff + x];
+  }
+  for (let x = 0; x < width; x++) {
+    if (colCount[x] > 0) expanded[x] = 255;
+  }
+  for (let y = 1; y < height; y++) {
+    const rowOff = y * width;
+    const addY = y + ry;
+    const remY = y - ry - 1;
+    if (addY < height && remY >= 0) {
+      const addOff = addY * width;
+      const remOff = remY * width;
+      for (let x = 0; x < width; x++) {
+        const c = colCount[x] + horizontal[addOff + x] - horizontal[remOff + x];
+        colCount[x] = c;
+        if (c > 0) expanded[rowOff + x] = 255;
+      }
+    } else if (addY < height) {
+      const addOff = addY * width;
+      for (let x = 0; x < width; x++) {
+        const c = colCount[x] + horizontal[addOff + x];
+        colCount[x] = c;
+        if (c > 0) expanded[rowOff + x] = 255;
+      }
+    } else if (remY >= 0) {
+      const remOff = remY * width;
+      for (let x = 0; x < width; x++) {
+        const c = colCount[x] - horizontal[remOff + x];
+        colCount[x] = c;
+        if (c > 0) expanded[rowOff + x] = 255;
+      }
+    } else {
+      for (let x = 0; x < width; x++) {
+        if (colCount[x] > 0) expanded[rowOff + x] = 255;
+      }
+    }
   }
   return expanded;
 }
@@ -23,41 +104,138 @@ export function fillBackground(rgb, alpha, width, height) {
   const output = Buffer.from(rgb);
   const seen = new Uint8Array(count);
   const queue = new Int32Array(count);
+  const lastX = width - 1;
+  const lastY = height - 1;
+  const rowBytes = width * 3;
+  const bottomLimit = count - width;
   let head = 0; let tail = 0;
-  const neighbors = (i, visit) => {
-    if (i % width) visit(i - 1);
-    if (i % width < width - 1) visit(i + 1);
-    if (i >= width) visit(i - width);
-    if (i < count - width) visit(i + width);
-  };
-  for (let i = 0; i < count; i++) if (!holes[i]) {
-    let boundary = false;
-    neighbors(i, (j) => { if (holes[j]) boundary = true; });
-    if (boundary) { queue[tail++] = i; seen[i] = 1; }
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * width;
+    for (let x = 0; x < width; x++) {
+      const i = rowOff + x;
+      if (holes[i]) continue;
+      if (
+        (x > 0 && holes[i - 1])
+        || (x < lastX && holes[i + 1])
+        || (y > 0 && holes[i - width])
+        || (y < lastY && holes[i + width])
+      ) {
+        queue[tail++] = i;
+        seen[i] = 1;
+      }
+    }
   }
   if (!tail) throw new Error('没有足够的背景可用于分层');
   while (head < tail) {
     const i = queue[head++];
-    neighbors(i, (j) => {
-      if (!holes[j] || seen[j]) return;
-      for (let c = 0; c < 3; c++) output[j * 3 + c] = output[i * 3 + c];
-      seen[j] = 1; queue[tail++] = j;
-    });
+    const x = i % width;
+    const srcOff = i * 3;
+    const r = output[srcOff];
+    const g = output[srcOff + 1];
+    const b = output[srcOff + 2];
+    if (x > 0) {
+      const j = i - 1;
+      if (holes[j] && !seen[j]) {
+        const dstOff = srcOff - 3;
+        output[dstOff] = r; output[dstOff + 1] = g; output[dstOff + 2] = b;
+        seen[j] = 1; queue[tail++] = j;
+      }
+    }
+    if (x < lastX) {
+      const j = i + 1;
+      if (holes[j] && !seen[j]) {
+        const dstOff = srcOff + 3;
+        output[dstOff] = r; output[dstOff + 1] = g; output[dstOff + 2] = b;
+        seen[j] = 1; queue[tail++] = j;
+      }
+    }
+    if (i >= width) {
+      const j = i - width;
+      if (holes[j] && !seen[j]) {
+        const dstOff = srcOff - rowBytes;
+        output[dstOff] = r; output[dstOff + 1] = g; output[dstOff + 2] = b;
+        seen[j] = 1; queue[tail++] = j;
+      }
+    }
+    if (i < bottomLimit) {
+      const j = i + width;
+      if (holes[j] && !seen[j]) {
+        const dstOff = srcOff + rowBytes;
+        output[dstOff] = r; output[dstOff + 1] = g; output[dstOff + 2] = b;
+        seen[j] = 1; queue[tail++] = j;
+      }
+    }
   }
   // A few diffusion steps soften the seams of the nearest-background propagation.
-  for (let pass = 0; pass < 4; pass++) {
-    const previous = Buffer.from(output);
-    for (let i = 0; i < count; i++) if (holes[i]) {
-      let weight = 4;
-      const sums = [previous[i * 3] * 4, previous[i * 3 + 1] * 4, previous[i * 3 + 2] * 4];
-      neighbors(i, (j) => { weight++; for (let c = 0; c < 3; c++) sums[c] += previous[j * 3 + c]; });
-      for (let c = 0; c < 3; c++) output[i * 3 + c] = Math.round(sums[c] / weight);
+  const diffuseBorder = (i, x, y, srcBuf, dstBuf) => {
+    const off = i * 3;
+    let weight = 4;
+    let sumR = srcBuf[off] * 4;
+    let sumG = srcBuf[off + 1] * 4;
+    let sumB = srcBuf[off + 2] * 4;
+    if (x > 0) {
+      weight++;
+      const n = off - 3;
+      sumR += srcBuf[n]; sumG += srcBuf[n + 1]; sumB += srcBuf[n + 2];
     }
+    if (x < lastX) {
+      weight++;
+      const n = off + 3;
+      sumR += srcBuf[n]; sumG += srcBuf[n + 1]; sumB += srcBuf[n + 2];
+    }
+    if (y > 0) {
+      weight++;
+      const n = off - rowBytes;
+      sumR += srcBuf[n]; sumG += srcBuf[n + 1]; sumB += srcBuf[n + 2];
+    }
+    if (y < lastY) {
+      weight++;
+      const n = off + rowBytes;
+      sumR += srcBuf[n]; sumG += srcBuf[n + 1]; sumB += srcBuf[n + 2];
+    }
+    dstBuf[off] = Math.round(sumR / weight);
+    dstBuf[off + 1] = Math.round(sumG / weight);
+    dstBuf[off + 2] = Math.round(sumB / weight);
+  };
+  let src = output;
+  let dst = Buffer.from(output);
+  for (let pass = 0; pass < 4; pass++) {
+    if (height > 0) {
+      for (let x = 0; x < width; x++) {
+        if (holes[x]) diffuseBorder(x, x, 0, src, dst);
+      }
+    }
+    for (let y = 1; y < lastY; y++) {
+      const rowOff = y * width;
+      if (holes[rowOff]) diffuseBorder(rowOff, 0, y, src, dst);
+      let off = (rowOff + 1) * 3;
+      for (let x = 1; x < lastX; x++, off += 3) {
+        if (!holes[rowOff + x]) continue;
+        const up = off - rowBytes;
+        const dn = off + rowBytes;
+        dst[off] = (src[off] * 4 + src[off - 3] + src[off + 3] + src[up] + src[dn] + 4) >> 3;
+        dst[off + 1] = (src[off + 1] * 4 + src[off - 2] + src[off + 4] + src[up + 1] + src[dn + 1] + 4) >> 3;
+        dst[off + 2] = (src[off + 2] * 4 + src[off - 1] + src[off + 5] + src[up + 2] + src[dn + 2] + 4) >> 3;
+      }
+      if (lastX > 0 && holes[rowOff + lastX]) diffuseBorder(rowOff + lastX, lastX, y, src, dst);
+    }
+    if (lastY > 0) {
+      const bottomOff = lastY * width;
+      for (let x = 0; x < width; x++) {
+        if (holes[bottomOff + x]) diffuseBorder(bottomOff + x, x, lastY, src, dst);
+      }
+    }
+    const tmp = src;
+    src = dst;
+    dst = tmp;
   }
   // Dilation excludes contaminated fill seeds, while known pixels remain exact.
   for (let i = 0; i < count; i++) {
-    if (alpha[i]) continue;
-    for (let c = 0; c < 3; c++) output[i * 3 + c] = rgb[i * 3 + c];
+    if (alpha[i] || !holes[i]) continue;
+    const off = i * 3;
+    output[off] = rgb[off];
+    output[off + 1] = rgb[off + 1];
+    output[off + 2] = rgb[off + 2];
   }
   return output;
 }
