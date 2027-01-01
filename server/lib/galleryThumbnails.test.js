@@ -78,3 +78,89 @@ test('at most two image reads/transforms run together and invalid/missing images
   await assert.rejects(privateUrl.get(1), (error) => error.code === 'SSRF_BLOCKED');
   await assert.rejects(encodeGalleryThumbnail(Buffer.from('<svg>not a raster</svg>')), (error) => error.status === 422);
 });
+
+test('remember retains all 1,000 newest-first rows without DB fallback for newest page-0 or older puzzle items', async () => {
+  const tinyThumb = await sharp({ create: { width: 4, height: 4, channels: 3, background: '#ff8800' } }).webp().toBuffer();
+  let lookups = 0;
+  const rows = Array.from({ length: 1000 }, (_, i) => ({
+    id: 1000 - i,
+    image_url: `https://images.example/gallery/${1000 - i}-full.webp`,
+  }));
+  const service = createGalleryThumbnailService({
+    lookupImage: async (id) => {
+      lookups++;
+      return { image_url: `https://images.example/gallery/${id}-full.webp` };
+    },
+    loadImage: async () => tinyThumb,
+  });
+  service.remember(rows);
+  for (const row of rows) {
+    assert.equal(await service.get(row.id), tinyThumb);
+  }
+  assert.equal(lookups, 0);
+});
+
+test('remember evicts oldest rows first when exceeding maxMetadataEntries and preserves URL-change invalidation', async () => {
+  const tinyThumb = await sharp({ create: { width: 4, height: 4, channels: 3, background: '#00aaff' } }).webp().toBuffer();
+  const lookedUp = [];
+  const rows = Array.from({ length: 8 }, (_, i) => ({
+    id: 108 - i,
+    image_url: `https://images.example/gallery/${108 - i}-full.webp`,
+  }));
+  const service = createGalleryThumbnailService({
+    maxMetadataEntries: 5,
+    lookupImage: async (id) => {
+      lookedUp.push(id);
+      return { image_url: `https://images.example/gallery/${id}-full.webp` };
+    },
+    loadImage: async () => tinyThumb,
+  });
+  service.remember([
+    { id: '../bad', image_url: 'https://images.example/bad-full.webp' },
+    { id: 999, image_url: 'https://images.example/' + 'a'.repeat(4096) },
+    ...rows,
+  ]);
+  for (const row of rows.slice(0, 5)) {
+    await service.get(row.id);
+  }
+  assert.deepEqual(lookedUp, []);
+  for (const row of rows.slice(5)) {
+    await service.get(row.id);
+  }
+  assert.deepEqual(lookedUp, [103, 102, 101]);
+
+  // Default 2048 cap retains newest 2048 rows and evicts only rows beyond 2048.
+  const defaultLookups = [];
+  const manyRows = Array.from({ length: 2050 }, (_, i) => ({
+    id: 2050 - i,
+    image_url: `https://images.example/gallery/${2050 - i}-full.webp`,
+  }));
+  const defaultService = createGalleryThumbnailService({
+    lookupImage: async (id) => {
+      defaultLookups.push(id);
+      return { image_url: `https://images.example/gallery/${id}-full.webp` };
+    },
+    loadImage: async () => tinyThumb,
+  });
+  defaultService.remember(manyRows);
+  await defaultService.get(manyRows[0].id);
+  await defaultService.get(manyRows[2047].id);
+  assert.deepEqual(defaultLookups, []);
+  await defaultService.get(manyRows[2048].id);
+  await defaultService.get(manyRows[2049].id);
+  assert.deepEqual(defaultLookups, [2, 1]);
+
+  // Changing image_url for a remembered row invalidates its cached thumbnail buffer.
+  let downloads = 0;
+  const updating = createGalleryThumbnailService({
+    maxMetadataEntries: 5,
+    lookupImage: async () => { throw new Error('unexpected DB lookup'); },
+    loadImage: async () => { downloads++; return tinyThumb; },
+  });
+  updating.remember([{ id: 108, image_url: 'https://images.example/gallery/108-v1-full.webp' }]);
+  await updating.get(108);
+  assert.equal(downloads, 1);
+  updating.remember([{ id: 108, image_url: 'https://images.example/gallery/108-v2-full.webp' }]);
+  await updating.get(108);
+  assert.equal(downloads, 2);
+});
