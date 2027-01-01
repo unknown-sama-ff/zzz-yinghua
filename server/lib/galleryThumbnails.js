@@ -41,9 +41,10 @@ const validId = (id) => typeof id === 'number' ? Number.isSafeInteger(id) && id 
 
 /** New uploads use stored thumbnails; legacy images are resized lazily, without a DB migration. */
 export function createGalleryThumbnailService({ lookupImage, loadImage = loadGalleryImage, now = Date.now,
-  maxBytes = 16 * 1024 * 1024, maxEntries = 256, ttlMs = 60 * 60_000 } = {}) {
+  maxBytes = 16 * 1024 * 1024, maxEntries = 256, maxMetadataEntries = 2048, ttlMs = 60 * 60_000 } = {}) {
   const cache = new Map(), metadata = new Map(), pending = new Map();
   const lanes = [Promise.resolve(), Promise.resolve()];
+  const metadataLimit = Math.max(0, maxMetadataEntries);
   let bytes = 0, nextLane = 0;
 
   function remove(key) { const entry = cache.get(key); if (entry) { bytes -= entry.buffer.length; cache.delete(key); } }
@@ -55,13 +56,18 @@ export function createGalleryThumbnailService({ lookupImage, loadImage = loadGal
     cache.set(key, { buffer, expiresAt: now() + ttlMs }); bytes += buffer.length;
   }
   function remember(rows) {
-    for (const row of rows) {
-      if (!validId(row.id) || typeof row.image_url !== 'string' || row.image_url.length > 4096) continue;
+    if (!rows) return;
+    const list = Array.isArray(rows) ? rows : Array.from(rows);
+    const expiresAt = now() + 10 * 60_000;
+    // Rows arrive newest-first; insert oldest-first so eviction drops old entries and keeps newest (page 0) at the LRU tail.
+    for (let i = list.length - 1; i >= 0; i--) {
+      const row = list[i];
+      if (!row || !validId(row.id) || typeof row.image_url !== 'string' || row.image_url.length > 4096) continue;
       const key = String(row.id), prev = metadata.get(key);
       if (prev && prev.image_url !== row.image_url) { remove(key); pending.delete(key); }
-      metadata.delete(key); metadata.set(key, { image_url: row.image_url, expiresAt: now() + 10 * 60_000 });
+      metadata.delete(key); metadata.set(key, { image_url: row.image_url, expiresAt });
     }
-    while (metadata.size > 512) metadata.delete(metadata.keys().next().value);
+    while (metadata.size > metadataLimit) metadata.delete(metadata.keys().next().value);
   }
 
   return {
