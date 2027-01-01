@@ -1,9 +1,20 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import test from 'node:test';
 import sharp from 'sharp';
 import { once } from 'node:events';
-import { GalleryStorageError, deleteGalleryItem, galleryThumbnails, listGallery, listGalleryPage, saveGalleryItem } from './gallery.js';
+import {
+  GalleryStorageError,
+  deleteGalleryItem,
+  galleryThumbnails,
+  getGalleryImage,
+  listGallery,
+  listGalleryPage,
+  resetGalleryCacheForTests,
+  saveGalleryItem,
+  setGalleryClientForTests,
+} from './gallery.js';
 
 const bytes = await sharp({ create: { width: 1200, height: 800, channels: 3, background: '#9275b0' } }).png().toBuffer();
 const input = { imageBase64: bytes.toString('base64'), style: '海报版', deleteToken: 'gallery-test-delete-token' };
@@ -304,4 +315,345 @@ test('thumbnail HTTP route serves bounded raster content and rejects invalid IDs
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), thumb);
   const invalid = await fetch(base + '/api/gallery/bad!/thumbnail');
   assert.equal(invalid.status, 400); assert.equal((await invalid.json()).code, 'INVALID_INPUT');
+});
+
+function createGalleryMockClient({
+  initialRows = [],
+  onList,
+  onImageLookup,
+  deleteToken = input.deleteToken,
+} = {}) {
+  let rows = initialRows.map((row) => ({ ...row }));
+  let listCalls = 0;
+  let imageCalls = 0;
+  let nextId = 900;
+  const tokenHash = crypto.createHash('sha256').update(deleteToken).digest('hex');
+
+  const bucket = {
+    async upload() { return { error: null }; },
+    getPublicUrl: (path) => ({ data: { publicUrl: 'https://storage.example/storage/v1/object/public/gallery-images/' + path } }),
+    async remove() { return { error: null }; },
+  };
+
+  const client = {
+    storage: { from: () => bucket },
+    from(table) {
+      assert.equal(table, 'gallery');
+      return {
+        select(fields, options) {
+          if (fields === 'image_url, style') {
+            return {
+              eq(_col, id) {
+                return {
+                  async maybeSingle() {
+                    imageCalls += 1;
+                    if (onImageLookup) return onImageLookup({ id, rows, imageCalls });
+                    const found = rows.find((item) => String(item.id) === String(id));
+                    return { data: found ? { image_url: found.image_url, style: found.style } : null, error: null };
+                  },
+                };
+              },
+            };
+          }
+          if (fields === 'id, image_url, delete_token_hash') {
+            return {
+              eq(_col, id) {
+                return {
+                  async maybeSingle() {
+                    const found = rows.find((item) => String(item.id) === String(id));
+                    return {
+                      data: found ? { id: found.id, image_url: found.image_url, delete_token_hash: found.delete_token_hash || tokenHash } : null,
+                      error: null,
+                    };
+                  },
+                };
+              },
+            };
+          }
+          return {
+            order() { return this; },
+            async range(start, end) {
+              listCalls += 1;
+              if (onList) return onList({ start, end, fields, options, rows, listCalls });
+              const slice = rows.slice(start, end + 1);
+              return { data: slice, count: rows.length, error: null };
+            },
+          };
+        },
+        insert(row) {
+          const saved = { ...row, id: nextId++, created_at: new Date().toISOString() };
+          return {
+            select: () => ({
+              async single() {
+                rows = [saved, ...rows];
+                return { data: saved, error: null };
+              },
+            }),
+          };
+        },
+        delete() {
+          return {
+            async eq(_col, id) {
+              rows = rows.filter((item) => String(item.id) !== String(id));
+              return { error: null };
+            },
+          };
+        },
+      };
+    },
+  };
+
+  return {
+    client,
+    get listCalls() { return listCalls; },
+    get imageCalls() { return imageCalls; },
+    setRows(next) { rows = next.map((row) => ({ ...row })); },
+  };
+}
+
+test('listGalleryPage caches repeated reads, coalesces concurrent reads, protects against mutation, and expires after TTL', async (t) => {
+  t.after(() => setGalleryClientForTests(null));
+  t.mock.timers.enable({ apis: ['Date'] });
+  const mock = createGalleryMockClient({
+    initialRows: [
+      { id: 101, image_url: 'https://storage.example/storage/v1/object/public/gallery-images/gallery/101-full.webp', style: '影画版', character_name: '星见雅' },
+      { id: 102, image_url: 'https://storage.example/storage/v1/object/public/gallery-images/gallery/102-full.webp', style: '海报版', character_name: '安比' },
+    ],
+    async onList({ start, end, rows }) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      return { data: rows.slice(start, end + 1), count: rows.length, error: null };
+    },
+  });
+  setGalleryClientForTests(mock.client);
+
+  // 10 simultaneous calls coalesce into 1 DB query.
+  const concurrent = await Promise.all(
+    Array.from({ length: 10 }, () => listGalleryPage({ limit: '20', offset: '0' })),
+  );
+  assert.equal(mock.listCalls, 1, '10 simultaneous reads must coalesce into a single DB query');
+  for (const page of concurrent) assert.equal(page.rows.length, 2);
+
+  // Mutating a returned page/row must not affect subsequent callers or cached state.
+  concurrent[0].rows[0].style = 'MUTATED';
+  concurrent[0].rows.push({ id: 999 });
+  const repeated = await listGalleryPage({ limit: '20', offset: '0' });
+  assert.equal(mock.listCalls, 1, 'repeated read within TTL must hit page cache');
+  assert.equal(repeated.rows.length, 2);
+  assert.equal(repeated.rows[0].style, '影画版');
+
+  // Advancing past the 30s TTL triggers a fresh DB query.
+  t.mock.timers.tick(30_001);
+  await listGalleryPage({ limit: '20', offset: '0' });
+  assert.equal(mock.listCalls, 2, 'read after TTL expiry must requery DB');
+});
+
+test('getGalleryImage hits metadata cache populated by listGalleryPage and saveGalleryItem, normalizes IDs, and coalesces misses', async (t) => {
+  t.after(() => {
+    setGalleryClientForTests(null);
+    galleryThumbnails.invalidate(900);
+  });
+  const tinyPng = await sharp({ create: { width: 16, height: 16, channels: 3, background: '#336699' } }).png().toBuffer();
+  const mock = createGalleryMockClient({
+    initialRows: [
+      { id: 42, image_url: 'https://storage.example/storage/v1/object/public/gallery-images/gallery/42-full.webp', style: '影画版' },
+      { id: 43, image_url: 'https://storage.example/storage/v1/object/public/gallery-images/gallery/43-full.webp', style: '海报版' },
+    ],
+    async onImageLookup({ id, rows }) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const found = rows.find((item) => String(item.id) === String(id));
+      return { data: found ? { image_url: found.image_url, style: found.style } : null, error: null };
+    },
+  });
+  setGalleryClientForTests(mock.client);
+
+  // Listing gallery populates metadata cache so getGalleryImage needs 0 DB queries.
+  await listGalleryPage({ limit: '20', offset: '0' });
+  assert.equal(mock.listCalls, 1);
+  assert.equal(mock.imageCalls, 0);
+
+  const byString = await getGalleryImage('42');
+  const byNumber = await getGalleryImage(42);
+  assert.equal(mock.imageCalls, 0, 'getGalleryImage must hit metadata cache populated by listGalleryPage');
+  assert.deepEqual(byString, { image_url: 'https://storage.example/storage/v1/object/public/gallery-images/gallery/42-full.webp', style: '影画版' });
+  assert.deepEqual(byNumber, byString);
+
+  // Returned metadata copy must be mutation-safe.
+  byString.style = 'MUTATED';
+  assert.equal((await getGalleryImage(42)).style, '影画版');
+
+  // saveGalleryItem primes metadata cache and invalidates page cache.
+  const saved = await saveGalleryItem({ ...input, imageBase64: tinyPng.toString('base64'), style: '海报版' });
+  const savedMeta = await getGalleryImage(String(saved.id));
+  assert.equal(mock.imageCalls, 0, 'saveGalleryItem must prime metadata cache');
+  assert.equal(savedMeta.image_url, saved.image_url);
+  assert.equal(savedMeta.style, '海报版');
+
+  // Reset cache and verify concurrent getGalleryImage misses coalesce into 1 DB query.
+  resetGalleryCacheForTests();
+  const missBatch = await Promise.all(Array.from({ length: 8 }, () => getGalleryImage('43')));
+  assert.equal(mock.imageCalls, 1, 'concurrent metadata cache misses must coalesce into 1 DB query');
+  for (const item of missBatch) assert.equal(item.style, '海报版');
+
+  // Non-existent item returns null and is not negative-cached.
+  assert.equal(await getGalleryImage('999999'), null);
+  assert.equal(await getGalleryImage('999999'), null);
+  assert.equal(mock.imageCalls, 3, 'null results must not be cached');
+});
+
+test('saveGalleryItem and deleteGalleryItem invalidate page and metadata caches without breaking forbidden checks', async (t) => {
+  t.after(() => {
+    setGalleryClientForTests(null);
+    galleryThumbnails.invalidate(900);
+  });
+  const tinyPng = await sharp({ create: { width: 16, height: 16, channels: 3, background: '#993366' } }).png().toBuffer();
+  const mock = createGalleryMockClient({
+    initialRows: [
+      { id: 501, image_url: 'https://storage.example/storage/v1/object/public/gallery-images/gallery/501-full.webp', style: '影画版' },
+    ],
+  });
+  setGalleryClientForTests(mock.client);
+
+  assert.equal((await listGalleryPage({ limit: '20', offset: '0' })).rows.length, 1);
+  assert.equal(mock.listCalls, 1);
+
+  // Save invalidates cached page so next listGalleryPage queries DB and sees the new row.
+  const saved = await saveGalleryItem({ ...input, imageBase64: tinyPng.toString('base64') });
+  assert.equal((await listGalleryPage({ limit: '20', offset: '0' })).rows.length, 2);
+  assert.equal(mock.listCalls, 2);
+
+  // Forbidden delete must NOT invalidate cached page or metadata.
+  assert.deepEqual(await deleteGalleryItem({ id: saved.id, deleteToken: 'wrong-gallery-delete-token' }), { ok: false, reason: 'forbidden' });
+  await listGalleryPage({ limit: '20', offset: '0' });
+  assert.equal(mock.listCalls, 2, 'failed forbidden delete must not bust page cache');
+  assert.ok(await getGalleryImage(saved.id));
+  assert.equal(mock.imageCalls, 0, 'failed forbidden delete must not bust metadata cache');
+
+  // Authorized delete invalidates BOTH page cache and metadata cache.
+  assert.deepEqual(await deleteGalleryItem({ id: saved.id, deleteToken: input.deleteToken }), { ok: true });
+  assert.equal((await listGalleryPage({ limit: '20', offset: '0' })).rows.length, 1);
+  assert.equal(mock.listCalls, 3, 'successful delete must invalidate page cache');
+  assert.equal(await getGalleryImage(saved.id), null);
+  assert.equal(mock.imageCalls, 1, 'successful delete must invalidate metadata cache for deleted ID');
+});
+
+test('cacheEpoch prevents slow in-flight gallery list and metadata reads from repopulating stale data after mutation', async (t) => {
+  t.after(() => setGalleryClientForTests(null));
+  let releaseSlowList;
+  let releaseSlowImage;
+  const slowListGate = new Promise((resolve) => { releaseSlowList = resolve; });
+  const slowImageGate = new Promise((resolve) => { releaseSlowImage = resolve; });
+  let listStarted;
+  let imageStarted;
+  const listStartedPromise = new Promise((resolve) => { listStarted = resolve; });
+  const imageStartedPromise = new Promise((resolve) => { imageStarted = resolve; });
+
+  const mock = createGalleryMockClient({
+    initialRows: [
+      { id: 601, image_url: 'https://storage.example/storage/v1/object/public/gallery-images/gallery/601-full.webp', style: '影画版' },
+    ],
+    async onList({ start, end, rows, listCalls }) {
+      const snapshot = rows.slice(start, end + 1);
+      if (listCalls === 1) {
+        listStarted();
+        await slowListGate;
+      }
+      return { data: snapshot, count: snapshot.length, error: null };
+    },
+    async onImageLookup({ id, rows, imageCalls }) {
+      const found = rows.find((item) => String(item.id) === String(id));
+      const snapshot = found ? { image_url: found.image_url, style: found.style } : null;
+      if (imageCalls === 1) {
+        imageStarted();
+        await slowImageGate;
+      }
+      return { data: snapshot, error: null };
+    },
+  });
+  setGalleryClientForTests(mock.client);
+
+  // Start slow list and slow metadata read BEFORE delete.
+  const slowListPromise = listGalleryPage({ limit: '20', offset: '0' });
+  const slowImagePromise = getGalleryImage(601);
+  await Promise.all([listStartedPromise, imageStartedPromise]);
+
+  // Delete succeeds while both slow reads are still in-flight.
+  assert.deepEqual(await deleteGalleryItem({ id: 601, deleteToken: input.deleteToken }), { ok: true });
+
+  // Now let the slow pre-delete reads finish.
+  releaseSlowList();
+  releaseSlowImage();
+  await Promise.all([slowListPromise, slowImagePromise]);
+
+  // Neither page cache nor metadata cache may be repopulated with deleted item 601.
+  const freshPage = await listGalleryPage({ limit: '20', offset: '0' });
+  assert.equal(freshPage.rows.length, 0);
+  assert.equal(mock.listCalls, 2, 'stale in-flight list read must not populate page cache');
+
+  const freshMeta = await getGalleryImage(601);
+  assert.equal(freshMeta, null);
+  assert.equal(mock.imageCalls, 2, 'stale in-flight metadata read must not populate metadata cache');
+});
+
+test('gallery page cache evicts oldest entries at maxEntries (64) and retries rejected DB queries', async (t) => {
+  t.after(() => setGalleryClientForTests(null));
+  let shouldFail = false;
+  const mock = createGalleryMockClient({
+    initialRows: Array.from({ length: 10 }, (_, i) => ({
+      id: i + 1,
+      image_url: `https://storage.example/storage/v1/object/public/gallery-images/gallery/${i + 1}-full.webp`,
+      style: '影画版',
+    })),
+    async onList({ start, end, rows }) {
+      if (shouldFail) return { data: null, error: { message: 'transient DB outage' } };
+      return { data: rows.slice(start, end + 1), count: rows.length, error: null };
+    },
+  });
+  setGalleryClientForTests(mock.client);
+
+  // Fill 64 distinct pages (offsets 0..63), then insert offset 64 -> evicts offset 0.
+  for (let offset = 0; offset < 64; offset += 1) {
+    await listGalleryPage({ limit: '10', offset: String(offset) });
+  }
+  assert.equal(mock.listCalls, 64);
+  // Offset 1 is still cached.
+  await listGalleryPage({ limit: '10', offset: '1' });
+  assert.equal(mock.listCalls, 64);
+  // Adding a 65th distinct entry evicts the least-recently-used entry (offset 0).
+  await listGalleryPage({ limit: '10', offset: '64' });
+  assert.equal(mock.listCalls, 65);
+  await listGalleryPage({ limit: '10', offset: '0' });
+  assert.equal(mock.listCalls, 66, 'oldest entry (offset 0) must be evicted at maxEntries cap');
+
+  // Rejected DB queries must never be cached and must succeed on retry.
+  resetGalleryCacheForTests();
+  shouldFail = true;
+  await assert.rejects(listGalleryPage({ limit: '10', offset: '0' }), GalleryStorageError);
+  shouldFail = false;
+  const recovered = await listGalleryPage({ limit: '10', offset: '0' });
+  assert.equal(recovered.rows.length, 10);
+  assert.equal(mock.listCalls, 68, 'rejected query must not be cached and must retry cleanly');
+});
+
+test('explicit injected client bypasses default-client gallery page cache', async (t) => {
+  t.after(() => setGalleryClientForTests(null));
+  const defaultMock = createGalleryMockClient({
+    initialRows: [{ id: 1, image_url: 'https://storage.example/storage/v1/object/public/gallery-images/gallery/1-full.webp', style: '影画版' }],
+  });
+  const injectedMock = createGalleryMockClient({
+    initialRows: [{ id: 2, image_url: 'https://storage.example/storage/v1/object/public/gallery-images/gallery/2-full.webp', style: '海报版' }],
+  });
+  setGalleryClientForTests(defaultMock.client);
+
+  // Warm default cache.
+  assert.equal((await listGalleryPage({ limit: '10', offset: '0' })).rows[0].id, 1);
+  assert.equal(defaultMock.listCalls, 1);
+
+  // Injected client calls bypass cache completely on every call.
+  assert.equal((await listGalleryPage({ limit: '10', offset: '0' }, injectedMock.client)).rows[0].id, 2);
+  assert.equal((await listGalleryPage({ limit: '10', offset: '0' }, injectedMock.client)).rows[0].id, 2);
+  assert.equal(injectedMock.listCalls, 2, 'injected client must bypass page cache');
+
+  // Default cache remains intact and unaffected.
+  assert.equal((await listGalleryPage({ limit: '10', offset: '0' })).rows[0].id, 1);
+  assert.equal(defaultMock.listCalls, 1);
 });
