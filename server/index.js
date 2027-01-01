@@ -345,6 +345,7 @@ app.get('/api/payments/sponsors', rateLimit, async (_req, res) => {
       amount: row.amount_text,
       paidAt: row.paid_at,
     }));
+    res.set('Cache-Control', 'public, max-age=15');
     return res.json({ ok: true, sponsors });
   } catch (error) {
     if (isStorageError(error)) return fail(res, 503, 'PAYMENT_NOT_CONFIGURED', error.message);
