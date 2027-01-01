@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState, memo } from 'react';
 import {
+  appendUniqueGalleryRows,
   deleteFromGallery,
   galleryImageProxyUrl,
   galleryThumbnailUrl,
   listGalleryPage,
+  prependGalleryRow,
+  removeGalleryRow,
+  resolveGallerySavedEvent,
+  GALLERY_DELETED_EVENT,
   GALLERY_PAGE_SIZE,
   GALLERY_SAVED_EVENT,
   type GalleryRow,
@@ -73,25 +78,36 @@ export const GalleryPanel = memo(function GalleryPanel() {
   const [refreshing, setRefreshing] = useState(false);
   const [deletingId, setDeletingId] = useState<number | string | null>(null);
   const loadRequest = useRef(0);
+  const fetchingRef = useRef(false);
+  const hasLoadedRef = useRef(false);
+  const errorRef = useRef<string | null>(null);
   // Tokens are read fresh from localStorage on every render, so a work saved
   // after this panel already mounted is still deletable without a reload.
   const tokens = readTokens();
 
+  const setErrorState = (next: string | null) => {
+    errorRef.current = next;
+    setError(next);
+  };
+
   const loadGallery = async (mode: 'initial' | 'refresh' = 'initial') => {
     const request = ++loadRequest.current;
+    fetchingRef.current = true;
     if (mode === 'initial') setLoading(true);
     else setRefreshing(true);
-    setError(null);
+    setErrorState(null);
     try {
       const page = await listGalleryPage({ offset: 0 });
       if (request !== loadRequest.current) return;
+      hasLoadedRef.current = true;
       setRows(page.rows);
       setHasMore(page.hasMore);
     } catch (err) {
       if (request !== loadRequest.current) return;
-      setError(err instanceof Error ? err.message : '加载失败');
+      setErrorState(err instanceof Error ? err.message : '加载失败');
     } finally {
       if (request === loadRequest.current) {
+        fetchingRef.current = false;
         setLoading(false);
         setRefreshing(false);
       }
@@ -101,17 +117,16 @@ export const GalleryPanel = memo(function GalleryPanel() {
   const loadMore = async () => {
     const request = loadRequest.current;
     setLoadingMore(true);
-    setError(null);
+    setErrorState(null);
     try {
       const page = await listGalleryPage({ offset: rows.length });
       if (request !== loadRequest.current) return;
-      // Append rather than replace; a concurrent save could shift rows, but a
-      // duplicate thumbnail is a far better failure than losing the page.
-      setRows((prev) => [...prev, ...page.rows]);
+      // Append with String(id) deduplication so concurrent saves never create duplicate React keys.
+      setRows((prev) => appendUniqueGalleryRows(prev, page.rows));
       setHasMore(page.hasMore);
     } catch (err) {
       if (request !== loadRequest.current) return;
-      setError(err instanceof Error ? err.message : '加载更多失败');
+      setErrorState(err instanceof Error ? err.message : '加载更多失败');
     } finally {
       setLoadingMore(false);
     }
@@ -120,19 +135,25 @@ export const GalleryPanel = memo(function GalleryPanel() {
   const deleteRow = async (id: number | string) => {
     const token = readTokens()[String(id)];
     if (!token) {
-      setError('只有保存该作品的浏览器可以删除它');
+      setErrorState('只有保存该作品的浏览器可以删除它');
       return;
     }
     setDeletingId(id);
-    setError(null);
+    setErrorState(null);
     try {
       await deleteFromGallery(id, token);
       const next = { ...readTokens() };
-      delete next[id];
+      delete next[String(id)];
       try { localStorage.setItem(TOKENS_KEY, JSON.stringify(next)); } catch { /* ignore */ }
-      await loadGallery('refresh');
+      setRows((prev) => removeGalleryRow(prev, id));
+      window.dispatchEvent(new CustomEvent(GALLERY_DELETED_EVENT, { detail: { id } }));
+      if (fetchingRef.current) {
+        void loadGallery('refresh');
+      } else {
+        ++loadRequest.current;
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : '删除失败');
+      setErrorState(err instanceof Error ? err.message : '删除失败');
     } finally {
       setDeletingId(null);
     }
@@ -140,11 +161,23 @@ export const GalleryPanel = memo(function GalleryPanel() {
 
   useEffect(() => {
     void loadGallery();
-    const refresh = () => { void loadGallery('refresh'); };
-    window.addEventListener(GALLERY_SAVED_EVENT, refresh);
+    const handleSaved = (event: Event) => {
+      const action = resolveGallerySavedEvent((event as CustomEvent<unknown>).detail, {
+        hasLoaded: hasLoadedRef.current,
+        fetching: fetchingRef.current,
+        hasError: errorRef.current !== null,
+      });
+      if (action.mode === 'refresh') {
+        void loadGallery('refresh');
+        return;
+      }
+      setRows((prev) => prependGalleryRow(prev, action.row));
+    };
+    window.addEventListener(GALLERY_SAVED_EVENT, handleSaved);
     return () => {
       ++loadRequest.current;
-      window.removeEventListener(GALLERY_SAVED_EVENT, refresh);
+      fetchingRef.current = false;
+      window.removeEventListener(GALLERY_SAVED_EVENT, handleSaved);
     };
   }, []);
 

@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { GALLERY_SAVED_EVENT, type GalleryRow } from '../lib/galleryClient';
+import {
+  GALLERY_DELETED_EVENT,
+  GALLERY_SAVED_EVENT,
+  parseGalleryDeletedId,
+  parseGallerySavedRow,
+  type GalleryRow,
+} from '../lib/galleryClient';
 import { ROUTE_HASHES } from '../lib/navigation';
 import { createPuzzleGalleryPool, loadPuzzleImage, pickPuzzleImage } from '../lib/puzzleGallery';
 import { centerPuzzleGroup, createPuzzleGroups, createPuzzlePieces, piecePosition, positionPuzzleGroup, PUZZLE_DIFFICULTIES, puzzleGrid, puzzleGroupGeometry, puzzleLayout, puzzlePiecePath, reflowPuzzleGroups, shuffleSwapPuzzle, snapPuzzleGroup, swapPuzzleGrid, type PuzzleDifficulty, type PuzzleGrid, type PuzzleGroup, type PuzzleLayout, type PuzzlePiece } from '../lib/puzzle';
@@ -135,9 +141,23 @@ export function PuzzlePanel({ active }: { active: boolean }) {
 
   useEffect(() => {
     void draw();
-    const invalidate = () => { pool.current?.invalidate(); };
-    window.addEventListener(GALLERY_SAVED_EVENT, invalidate);
-    return () => { ++request.current; window.removeEventListener(GALLERY_SAVED_EVENT, invalidate); };
+    const handleSaved = (event: Event) => {
+      const row = parseGallerySavedRow((event as CustomEvent<unknown>).detail);
+      if (row) pool.current?.prepend(row);
+      else pool.current?.invalidate();
+    };
+    const handleDeleted = (event: Event) => {
+      const id = parseGalleryDeletedId((event as CustomEvent<unknown>).detail);
+      if (id !== null) pool.current?.remove(id);
+      else pool.current?.invalidate();
+    };
+    window.addEventListener(GALLERY_SAVED_EVENT, handleSaved);
+    window.addEventListener(GALLERY_DELETED_EVENT, handleDeleted);
+    return () => {
+      ++request.current;
+      window.removeEventListener(GALLERY_SAVED_EVENT, handleSaved);
+      window.removeEventListener(GALLERY_DELETED_EVENT, handleDeleted);
+    };
   }, [draw]);
 
   useEffect(() => {

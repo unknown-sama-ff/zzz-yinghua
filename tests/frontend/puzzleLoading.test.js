@@ -39,6 +39,104 @@ test('saving a gallery item invalidates the whole puzzle pool without letting an
   assert.deepEqual(await pool.get(), [row(2)]);
 });
 
+test('puzzle pool prepend and remove update in-memory rows with zero extra fetches and dedupe by id and image_url', async () => {
+  let calls = 0;
+  const pool = createPuzzleGalleryPool(async () => {
+    calls++;
+    return [row(2), row(1)];
+  }, () => 1000);
+
+  assert.deepEqual(await pool.get(), [row(2), row(1)]);
+  assert.equal(calls, 1);
+
+  // Prepending a valid new row adds it to the front without refetching.
+  pool.prepend(row(3));
+  assert.deepEqual((await pool.get()).map((item) => item.id), [3, 2, 1]);
+  assert.equal(calls, 1);
+
+  // Deduplicates by String(id) even when numeric and string ids collide.
+  const updatedTwo = { ...row('2'), image_url: 'https://example.invalid/2-v2.webp' };
+  pool.prepend(updatedTwo);
+  assert.deepEqual(await pool.get(), [updatedTwo, row(3), row(1)]);
+
+  // Deduplicates by image_url matching eligiblePuzzleImages uniqueness.
+  const sameUrl = { ...row(99), image_url: row(1).image_url };
+  pool.prepend(sameUrl);
+  assert.deepEqual(await pool.get(), [sameUrl, updatedTwo, row(3)]);
+
+  // Ineligible rows (empty or whitespace image_url) are ignored without fetching.
+  pool.prepend({ ...row(100), image_url: '' });
+  pool.prepend({ ...row(101), image_url: '   ' });
+  assert.deepEqual((await pool.get()).map((item) => item.id), [99, '2', 3]);
+
+  // Removing matches both string and numeric ids with zero fetches.
+  pool.remove(2);
+  pool.remove('99');
+  assert.deepEqual(await pool.get(), [row(3)]);
+  assert.equal(calls, 1);
+});
+
+test('puzzle pool prepend and remove fall back to invalidate when unloaded or while a load/refresh is in flight', async () => {
+  // 1. Before initial load (rows === null): prepend/remove do not fabricate a partial pool.
+  let coldCalls = 0;
+  const coldPool = createPuzzleGalleryPool(async () => {
+    coldCalls++;
+    return [row(10), row(11)];
+  }, () => 0);
+  coldPool.prepend(row(12));
+  coldPool.remove(10);
+  assert.equal(coldCalls, 0);
+  assert.deepEqual(await coldPool.get(), [row(10), row(11)]);
+  assert.equal(coldCalls, 1);
+
+  // 2. While initial load is in flight (rows === null && pending !== null): stale response cannot cache.
+  const initialLoads = [];
+  const initialPool = createPuzzleGalleryPool(() => new Promise((resolve) => initialLoads.push(resolve)), () => 0);
+  const first = initialPool.get(); await tick();
+  initialPool.prepend(row(2));
+  const second = initialPool.get(); await tick();
+  initialLoads[1]([row(2), row(1)]);
+  assert.deepEqual(await second, [row(2), row(1)]);
+  initialLoads[0]([row(1)]); await first;
+  assert.deepEqual(await initialPool.get(), [row(2), row(1)]);
+
+  // 3. During an expired 120s background refresh (rows !== null && pending !== null):
+  //    prepend and remove both invalidate so stale refresh results never clobber or resurrect items.
+  let now = 0;
+  const refreshLoads = [];
+  const refreshPool = createPuzzleGalleryPool(() => new Promise((resolve) => refreshLoads.push(resolve)), () => now);
+  const initPromise = refreshPool.get(); await tick();
+  refreshLoads[0]([row(1), row(2)]);
+  assert.deepEqual(await initPromise, [row(1), row(2)]);
+
+  // Trigger background refresh after TTL expires.
+  now = 120001;
+  assert.deepEqual(await refreshPool.get(), [row(1), row(2)]);
+  await tick();
+  assert.equal(refreshLoads.length, 2);
+
+  // Prepend while refresh is in flight -> invalidates; stale refresh [row(1), row(2)] is discarded.
+  refreshPool.prepend(row(3));
+  refreshLoads[1]([row(1), row(2)]); await tick();
+  const afterPrepend = refreshPool.get(); await tick();
+  assert.equal(refreshLoads.length, 3);
+  refreshLoads[2]([row(3), row(1), row(2)]);
+  assert.deepEqual(await afterPrepend, [row(3), row(1), row(2)]);
+
+  // Trigger another background refresh, then remove while in flight -> stale refresh cannot resurrect row(1).
+  now = 250000;
+  assert.deepEqual(await refreshPool.get(), [row(3), row(1), row(2)]);
+  await tick();
+  assert.equal(refreshLoads.length, 4);
+
+  refreshPool.remove(1);
+  refreshLoads[3]([row(3), row(1), row(2)]); await tick();
+  const afterRemove = refreshPool.get(); await tick();
+  assert.equal(refreshLoads.length, 5);
+  refreshLoads[4]([row(3), row(2)]);
+  assert.deepEqual(await afterRemove, [row(3), row(2)]);
+});
+
 test('puzzle catalogue requests omit heavyweight prompt metadata while ordinary gallery requests stay unchanged', async (t) => {
   const original = globalThis.fetch;
   t.after(() => { globalThis.fetch = original; });

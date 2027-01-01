@@ -143,6 +143,6 @@ export async function saveGalleryImage(source: Blob | string, metadata: GalleryI
     deleteToken,
   });
   rememberToken(row.id, deleteToken);
-  window.dispatchEvent(new Event(GALLERY_SAVED_EVENT));
+  window.dispatchEvent(new CustomEvent(GALLERY_SAVED_EVENT, { detail: row }));
   return row;
 }
