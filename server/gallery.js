@@ -18,10 +18,15 @@ import sharp from 'sharp';
 import { MAX_INPUT_PIXELS } from './lib/constants.js';
 import { prepareGalleryAnimation } from './lib/galleryGif.js';
 import { createGalleryThumbnailService, encodeGalleryThumbnail, galleryThumbnailPath } from './lib/galleryThumbnails.js';
+import { createReadCache } from './lib/readCache.js';
 
 const MAX_GALLERY_IMAGE_BYTES = 10 * 1024 * 1024;
 const DELETE_TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const BUCKET = 'gallery-images';
+const GALLERY_PAGE_CACHE_MAX_ENTRIES = 64;
+const GALLERY_PAGE_CACHE_TTL_MS = 30_000;
+const GALLERY_METADATA_CACHE_MAX_ENTRIES = 512;
+const GALLERY_METADATA_CACHE_TTL_MS = 10 * 60_000;
 
 export class GalleryStorageError extends Error {
   constructor(message) {
@@ -31,6 +36,61 @@ export class GalleryStorageError extends Error {
 }
 
 let client;
+
+function cloneGalleryPage(page) {
+  return {
+    rows: page.rows.map((row) => ({ ...row })),
+    hasMore: page.hasMore,
+  };
+}
+
+function cloneGalleryMetadata(row) {
+  return row ? { image_url: row.image_url, style: row.style } : null;
+}
+
+function normalizeGalleryIdKey(id) {
+  if (typeof id === 'number') return Number.isSafeInteger(id) && id > 0 ? String(id) : null;
+  if (typeof id === 'string') {
+    const trimmed = id.trim();
+    return trimmed || null;
+  }
+  return null;
+}
+
+const galleryPageCache = createReadCache({
+  maxEntries: GALLERY_PAGE_CACHE_MAX_ENTRIES,
+  ttlMs: GALLERY_PAGE_CACHE_TTL_MS,
+  clone: cloneGalleryPage,
+});
+
+const galleryMetadataCache = createReadCache({
+  maxEntries: GALLERY_METADATA_CACHE_MAX_ENTRIES,
+  ttlMs: GALLERY_METADATA_CACHE_TTL_MS,
+  clone: cloneGalleryMetadata,
+  shouldCache: (row) => Boolean(row && typeof row.image_url === 'string' && row.image_url && row.image_url.length <= 4096),
+});
+
+function rememberGalleryMetadata(rows, { clearInFlight = false } = {}) {
+  if (!Array.isArray(rows) || rows.length === 0) return;
+  // Insert from oldest to newest within the bounded cap so newest items stay MRU.
+  const limit = Math.min(rows.length, GALLERY_METADATA_CACHE_MAX_ENTRIES);
+  for (let i = limit - 1; i >= 0; i -= 1) {
+    const row = rows[i];
+    if (!row || typeof row !== 'object') continue;
+    const key = normalizeGalleryIdKey(row.id);
+    if (!key || typeof row.image_url !== 'string' || !row.image_url || row.image_url.length > 4096) continue;
+    if (clearInFlight) galleryMetadataCache.invalidateKey(key);
+    galleryMetadataCache.set(key, { image_url: row.image_url, style: row.style });
+  }
+}
+
+function invalidateGalleryCaches(idValue) {
+  galleryPageCache.invalidate();
+  if (idValue !== undefined) {
+    const key = normalizeGalleryIdKey(idValue);
+    if (key) galleryMetadataCache.invalidateKey(key);
+  }
+}
 
 function getClient() {
   if (client) return client;
@@ -151,6 +211,10 @@ export async function saveGalleryItem({ imageBase64, style, characterName, promp
     throw error;
   }
   galleryThumbnails.prime(row, thumbnail);
+  if (!storageClient) {
+    galleryPageCache.invalidate();
+    rememberGalleryMetadata([row], { clearInFlight: true });
+  }
   return ensureOk({ data: row }, '画廊记录保存失败');
 }
 
@@ -159,8 +223,7 @@ export async function saveGalleryItem({ imageBase64, style, characterName, promp
  * read through this proxy — browsers in some regions can't reach *.supabase.co
  * reliably, and mini program request domains can't whitelist it at all.
  */
-async function readGalleryPage(limit, offset, { puzzle = false, client }) {
-  const supabase = client ?? await db();
+async function fetchGalleryPage(supabase, limit, offset, puzzle) {
   const table = supabase.from('gallery');
   const query = puzzle
     ? table.select('id, image_url, style, character_name, created_at', { count: 'exact' })
@@ -169,7 +232,6 @@ async function readGalleryPage(limit, offset, { puzzle = false, client }) {
   if (puzzle) query.order('id', { ascending: false });
   const result = await query.range(offset, offset + limit - 1);
   const rows = ensureOk(result, '查询画廊失败');
-  galleryThumbnails.remember(rows);
   // A PostgREST row cap can make even a non-final page short. When the
   // total is unavailable, follow puzzle pages until an empty one arrives.
   const hasMore = puzzle
@@ -178,21 +240,51 @@ async function readGalleryPage(limit, offset, { puzzle = false, client }) {
   return { rows, hasMore };
 }
 
+async function readGalleryPage(limit, offset, { puzzle = false, client: injectedClient } = {}) {
+  const isPuzzle = Boolean(puzzle);
+  // Explicit injected clients bypass module-level read/metadata caches for isolated tests.
+  if (injectedClient != null) {
+    const page = await fetchGalleryPage(injectedClient, limit, offset, isPuzzle);
+    galleryThumbnails.remember(page.rows);
+    return page;
+  }
+  const safeLimit = Math.floor(Math.max(1, Number(limit) || 20));
+  const rawOffset = Number(offset);
+  const safeOffset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
+  const cacheKey = `${isPuzzle ? 'p' : 'g'}:${safeLimit}:${safeOffset}`;
+  return galleryPageCache.getOrLoad(
+    cacheKey,
+    async () => fetchGalleryPage(await db(), safeLimit, safeOffset, isPuzzle),
+    {
+      onLoaded: ({ rows }) => {
+        galleryThumbnails.remember(rows);
+        rememberGalleryMetadata(rows);
+      },
+    },
+  );
+}
+
 export async function listGallery(limit = 20, offset = 0, options = {}) {
   return (await readGalleryPage(limit, offset, options)).rows;
 }
 
-export function listGalleryPage(query, client) {
+export function listGalleryPage(query = {}, injectedClient) {
   const puzzle = query.purpose === 'puzzle';
-  const limit = Math.min(puzzle ? 1000 : 200, Math.max(1, Number(query.limit) || 60));
-  const offset = Math.max(0, Number(query.offset) || 0);
-  return readGalleryPage(limit, offset, { puzzle, client });
+  const limit = Math.floor(Math.min(puzzle ? 1000 : 200, Math.max(1, Number(query.limit) || 60)));
+  const rawOffset = Number(query.offset);
+  const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
+  return readGalleryPage(limit, offset, { puzzle, client: injectedClient });
 }
 
 /** Public metadata only; the layer service validates the id and image URL. */
 export async function getGalleryImage(id) {
-  const supabase = await db();
-  return ensureOk(await supabase.from('gallery').select('image_url, style').eq('id', id).maybeSingle(), '查询画廊作品失败');
+  const key = normalizeGalleryIdKey(id);
+  const load = async () => {
+    const supabase = await db();
+    return ensureOk(await supabase.from('gallery').select('image_url, style').eq('id', id).maybeSingle(), '查询画廊作品失败');
+  };
+  if (!key) return cloneGalleryMetadata(await load());
+  return galleryMetadataCache.getOrLoad(key, load);
 }
 
 export async function deleteGalleryItem({ id, deleteToken }, storageClient) {
@@ -228,7 +320,18 @@ export async function deleteGalleryItem({ id, deleteToken }, storageClient) {
   const deleteResult = await supabase.from('gallery').delete().eq('id', idValue);
   if (deleteResult.error) throw new GalleryStorageError(`画廊记录删除失败: ${deleteResult.error.message}`);
   galleryThumbnails.invalidate(idValue);
+  if (!storageClient) invalidateGalleryCaches(idValue);
   return { ok: true };
+}
+
+export function resetGalleryCacheForTests() {
+  galleryPageCache.invalidate();
+  galleryMetadataCache.invalidate();
+}
+
+export function setGalleryClientForTests(value) {
+  client = value;
+  resetGalleryCacheForTests();
 }
 
 export const galleryThumbnails = createGalleryThumbnailService({ lookupImage: getGalleryImage });

@@ -1,13 +1,36 @@
 import crypto from 'node:crypto';
 import sharp from 'sharp';
 import { MAX_INPUT_PIXELS } from './lib/constants.js';
+import { createReadCache } from './lib/readCache.js';
 
 const BUCKET = 'gallery-images';
 const CATEGORIES = new Set(['场景', '角色', '风格', '构图', '其他']);
 const DELETE_TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_IMAGES = 3;
+const PROMPT_PAGE_CACHE_MAX_ENTRIES = 64;
+const PROMPT_PAGE_CACHE_TTL_MS = 30_000;
 let client;
+
+function clonePromptRows(rows) {
+  if (!Array.isArray(rows)) return rows;
+  return rows.map((row) => ({
+    ...row,
+    ...(Array.isArray(row?.reference_image_urls) ? { reference_image_urls: [...row.reference_image_urls] } : {}),
+  }));
+}
+
+function normalizePromptQuery(query) {
+  if (typeof query !== 'string' || !query) return '';
+  return query.normalize('NFKC').replace(/[^\p{L}\p{N}\s-]/gu, ' ').trim().replace(/\s+/g, ' ').slice(0, 100);
+}
+
+const promptPageCache = createReadCache({
+  maxEntries: PROMPT_PAGE_CACHE_MAX_ENTRIES,
+  ttlMs: PROMPT_PAGE_CACHE_TTL_MS,
+  clone: clonePromptRows,
+  shouldCache: (rows) => Array.isArray(rows),
+});
 
 export class PromptGalleryError extends Error {
   constructor(message) {
@@ -107,6 +130,7 @@ export async function savePrompt({ title, prompt, category, deleteToken, files =
       delete_token_hash: crypto.createHash('sha256').update(deleteToken).digest('hex'),
     }).select('id, created_at, title, prompt, category, reference_image_urls').single();
     if (result.error) throw new PromptGalleryError(`提示词保存失败: ${result.error.message}`);
+    promptPageCache.invalidate();
     return result.data;
   } catch (error) {
     if (attemptedPaths.length) await storage.remove(attemptedPaths).catch(() => {});
@@ -115,16 +139,21 @@ export async function savePrompt({ title, prompt, category, deleteToken, files =
 }
 
 export async function listPrompts({ limit = 24, offset = 0, query = '', category = '' } = {}) {
-  const supabase = await db();
-  let request = supabase.from('prompt_gallery')
-    .select('id, created_at, title, prompt, category, reference_image_urls')
-    .order('created_at', { ascending: false }).range(offset, offset + limit - 1);
-  if (query) {
-    const escaped = query.normalize('NFKC').replace(/[^\p{L}\p{N}\s-]/gu, ' ').trim().replace(/\s+/g, ' ').slice(0, 100);
-    if (escaped) request = request.or(`title.ilike.%${escaped}%,prompt.ilike.%${escaped}%`);
-  }
-  if (category && CATEGORIES.has(category)) request = request.eq('category', category);
-  return ensureOk(await request, '查询提示词失败');
+  const normalizedLimit = Math.floor(Math.min(60, Math.max(1, Number(limit) || 24)));
+  const rawOffset = Number(offset);
+  const normalizedOffset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
+  const normalizedQuery = normalizePromptQuery(query);
+  const normalizedCategory = typeof category === 'string' && CATEGORIES.has(category) ? category : '';
+  const cacheKey = JSON.stringify([normalizedLimit, normalizedOffset, normalizedCategory, normalizedQuery]);
+  return promptPageCache.getOrLoad(cacheKey, async () => {
+    const supabase = await db();
+    let request = supabase.from('prompt_gallery')
+      .select('id, created_at, title, prompt, category, reference_image_urls')
+      .order('created_at', { ascending: false }).range(normalizedOffset, normalizedOffset + normalizedLimit - 1);
+    if (normalizedQuery) request = request.or(`title.ilike.%${normalizedQuery}%,prompt.ilike.%${normalizedQuery}%`);
+    if (normalizedCategory) request = request.eq('category', normalizedCategory);
+    return ensureOk(await request, '查询提示词失败');
+  });
 }
 
 export async function deletePrompt({ id, deleteToken }) {
@@ -142,7 +171,11 @@ export async function deletePrompt({ id, deleteToken }) {
     if (error) console.warn('[prompt-gallery] image cleanup failed:', error.message);
   }
   ensureOk(await supabase.from('prompt_gallery').delete().eq('id', id), '删除提示词失败');
+  promptPageCache.invalidate();
   return { ok: true };
 }
 
-export function setPromptGalleryClientForTests(value) { client = value; }
+export function setPromptGalleryClientForTests(value) {
+  client = value;
+  promptPageCache.invalidate();
+}
