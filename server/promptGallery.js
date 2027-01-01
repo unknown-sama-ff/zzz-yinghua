@@ -56,29 +56,51 @@ export function validatePromptInput({ title, prompt, category, deleteToken, file
   }
 }
 
+async function encodePromptImage(file) {
+  try {
+    const meta = await sharp(file.buffer, { failOnError: false, limitInputPixels: MAX_INPUT_PIXELS }).metadata();
+    if (!meta.format || !['png', 'jpeg', 'jpg', 'webp'].includes(meta.format)) throw new Error('unsupported');
+    return await sharp(file.buffer, { limitInputPixels: MAX_INPUT_PIXELS }).webp({ quality: 88 }).toBuffer();
+  } catch {
+    throw new PromptGalleryError('图片数据无效（仅支持 PNG/JPEG/WebP）');
+  }
+}
+
 export async function savePrompt({ title, prompt, category, deleteToken, files = [] }) {
   validatePromptInput({ title, prompt, category, deleteToken, files });
+  // Validate and WebP-encode all images before uploading any so corrupt files never touch Storage.
+  const encodedBuffers = await Promise.all(files.map(encodePromptImage));
   const supabase = await db();
-  const paths = [];
+  const storage = encodedBuffers.length ? supabase.storage.from(BUCKET) : null;
+  // Pre-generate paths in input order so reference_image_urls stays deterministic under concurrency.
+  const uploads = encodedBuffers.map((webp) => ({
+    path: `prompt-gallery/${Date.now()}-${crypto.randomBytes(8).toString('hex')}.webp`,
+    webp,
+  }));
+  const attemptedPaths = uploads.map(({ path }) => path);
   try {
-    const imageUrls = [];
-    for (const file of files) {
-      let webp;
-      try {
-        const meta = await sharp(file.buffer, { failOnError: false, limitInputPixels: MAX_INPUT_PIXELS }).metadata();
-        if (!meta.format || !['png', 'jpeg', 'jpg', 'webp'].includes(meta.format)) throw new Error('unsupported');
-        webp = await sharp(file.buffer, { limitInputPixels: MAX_INPUT_PIXELS }).webp({ quality: 88 }).toBuffer();
-      } catch {
-        throw new PromptGalleryError('图片数据无效（仅支持 PNG/JPEG/WebP）');
+    const uploadResults = await Promise.allSettled(
+      uploads.map(({ path, webp }) => {
+        try {
+          return Promise.resolve(storage.upload(path, webp, {
+            contentType: 'image/webp', cacheControl: 'public, max-age=31536000, immutable', upsert: false,
+          }));
+        } catch (error) {
+          return Promise.reject(error);
+        }
+      }),
+    );
+    // Inspect only after every upload settles so rollback removes all attempted paths without races.
+    for (const result of uploadResults) {
+      if (result.status === 'rejected') {
+        if (result.reason instanceof PromptGalleryError) throw result.reason;
+        throw new PromptGalleryError(`提示词图片上传失败: ${result.reason?.message || String(result.reason)}`);
       }
-      const path = `prompt-gallery/${Date.now()}-${crypto.randomBytes(8).toString('hex')}.webp`;
-      const { error } = await supabase.storage.from(BUCKET).upload(path, webp, {
-        contentType: 'image/webp', cacheControl: 'public, max-age=31536000, immutable', upsert: false,
-      });
-      if (error) throw new PromptGalleryError(`提示词图片上传失败: ${error.message}`);
-      paths.push(path);
-      imageUrls.push(supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl);
+      if (result.value?.error) {
+        throw new PromptGalleryError(`提示词图片上传失败: ${result.value.error.message}`);
+      }
     }
+    const imageUrls = attemptedPaths.map((path) => storage.getPublicUrl(path).data.publicUrl);
 
     const result = await supabase.from('prompt_gallery').insert({
       title: title.trim(), prompt: prompt.trim(), category, reference_image_urls: imageUrls,
@@ -87,7 +109,7 @@ export async function savePrompt({ title, prompt, category, deleteToken, files =
     if (result.error) throw new PromptGalleryError(`提示词保存失败: ${result.error.message}`);
     return result.data;
   } catch (error) {
-    if (paths.length) await supabase.storage.from(BUCKET).remove(paths).catch(() => {});
+    if (attemptedPaths.length) await storage.remove(attemptedPaths).catch(() => {});
     throw error;
   }
 }

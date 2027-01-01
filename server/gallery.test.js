@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { performance } from 'node:perf_hooks';
 import test from 'node:test';
 import sharp from 'sharp';
 import { once } from 'node:events';
-import { deleteGalleryItem, galleryThumbnails, listGallery, listGalleryPage, saveGalleryItem } from './gallery.js';
+import { GalleryStorageError, deleteGalleryItem, galleryThumbnails, listGallery, listGalleryPage, saveGalleryItem } from './gallery.js';
 
 const bytes = await sharp({ create: { width: 1200, height: 800, channels: 3, background: '#9275b0' } }).png().toBuffer();
 const input = { imageBase64: bytes.toString('base64'), style: '海报版', deleteToken: 'gallery-test-delete-token' };
@@ -85,6 +86,95 @@ test('both derivative objects are rolled back on storage errors, network rejecti
     const fake = storage(options);
     await assert.rejects(saveGalleryItem(input, fake.client));
     assert.deepEqual(fake.removed[0], fake.uploaded.map((item) => item.path));
+  }
+});
+
+test('saveGalleryItem uploads full image and thumbnail concurrently while preserving call order', async (t) => {
+  const tinyPng = await sharp({ create: { width: 16, height: 16, channels: 3, background: '#9275b0' } }).png().toBuffer();
+  const delayMs = 80;
+  const uploaded = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let firstStart = Infinity;
+  let lastEnd = 0;
+  const bucket = {
+    async upload(path, bytes, options) {
+      uploaded.push({ path, bytes, options });
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      firstStart = Math.min(firstStart, performance.now());
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      lastEnd = Math.max(lastEnd, performance.now());
+      inFlight -= 1;
+      return { error: null };
+    },
+    getPublicUrl: (path) => ({ data: { publicUrl: 'https://storage.example/storage/v1/object/public/gallery-images/' + path } }),
+    async remove() { return { error: null }; },
+  };
+  const client = {
+    storage: { from: () => bucket },
+    from: () => ({
+      insert(row) {
+        const saved = { ...row, id: 713, created_at: '' };
+        return { select: () => ({ single: async () => ({ data: saved, error: null }) }) };
+      },
+    }),
+  };
+  t.after(() => galleryThumbnails.invalidate(713));
+
+  const row = await saveGalleryItem({ ...input, imageBase64: tinyPng.toString('base64') }, client);
+  const uploadSpan = lastEnd - firstStart;
+  assert.equal(row.id, 713);
+  assert.equal(uploaded.length, 2);
+  assert.match(uploaded[0].path, /-full\.webp$/);
+  assert.match(uploaded[1].path, /-thumb\.webp$/);
+  assert.equal(maxInFlight, 2, 'full and thumbnail uploads must overlap concurrently');
+  assert.ok(uploadSpan < delayMs * 1.8, `expected concurrent upload span < ${delayMs * 1.8}ms, got ${uploadSpan.toFixed(1)}ms`);
+});
+
+test('saveGalleryItem waits for slow in-flight upload to settle before rolling back on fast sibling failure', async () => {
+  const tinyPng = await sharp({ create: { width: 16, height: 16, channels: 3, background: '#9275b0' } }).png().toBuffer();
+  for (const mode of ['error', 'reject']) {
+    const uploaded = [];
+    const removed = [];
+    const events = [];
+    let upload1Settled = false;
+    let upload1SettledBeforeRemove = false;
+    const bucket = {
+      async upload(path) {
+        const idx = uploaded.length;
+        uploaded.push(path);
+        if (idx === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 60));
+          upload1Settled = true;
+          events.push('upload1-settled');
+          return { error: null };
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        events.push('upload2-failed');
+        if (mode === 'reject') throw new Error('network down');
+        return { error: { message: 'thumb upload failed' } };
+      },
+      getPublicUrl: (path) => ({ data: { publicUrl: 'https://storage.example/storage/v1/object/public/gallery-images/' + path } }),
+      async remove(paths) {
+        upload1SettledBeforeRemove = upload1Settled;
+        events.push('remove');
+        removed.push(paths);
+        return { error: null };
+      },
+    };
+    const client = {
+      storage: { from: () => bucket },
+      from: () => ({ insert() { throw new Error('DB insert must not run on upload failure'); } }),
+    };
+
+    await assert.rejects(
+      saveGalleryItem({ ...input, imageBase64: tinyPng.toString('base64') }, client),
+      mode === 'error' ? GalleryStorageError : /network down/,
+    );
+    assert.equal(upload1SettledBeforeRemove, true, `mode=${mode}: remove must wait until upload #1 settles`);
+    assert.deepEqual(events, ['upload2-failed', 'upload1-settled', 'remove']);
+    assert.deepEqual(removed, [uploaded]);
   }
 });
 

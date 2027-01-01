@@ -110,9 +110,24 @@ export async function saveGalleryItem({ imageBase64, style, characterName, promp
   const storage = supabase.storage.from(BUCKET);
   let row;
   try {
-    for (const [objectPath, bytes, contentType] of [[path, uploadBuffer, `image/${format}`], [thumbnailPath, thumbnail, 'image/webp']]) {
-      const { error } = await storage.upload(objectPath, bytes, { contentType, cacheControl: '31536000', upsert: false });
-      if (error) throw new GalleryStorageError(`画廊图片上传失败: ${error.message}`);
+    // Launch full image before thumbnail so call order stays deterministic, and settle both
+    // before rollback so a fast failure cannot race ahead of an in-flight upload.
+    const uploads = [
+      [path, uploadBuffer, `image/${format}`],
+      [thumbnailPath, thumbnail, 'image/webp'],
+    ];
+    const uploadResults = await Promise.allSettled(
+      uploads.map(([objectPath, bytes, contentType]) => {
+        try {
+          return Promise.resolve(storage.upload(objectPath, bytes, { contentType, cacheControl: '31536000', upsert: false }));
+        } catch (error) {
+          return Promise.reject(error);
+        }
+      }),
+    );
+    for (const result of uploadResults) {
+      if (result.status === 'rejected') throw result.reason;
+      if (result.value?.error) throw new GalleryStorageError(`画廊图片上传失败: ${result.value.error.message}`);
     }
 
     const { data: publicData } = storage.getPublicUrl(path);
