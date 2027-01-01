@@ -4,8 +4,13 @@ import { parseSponsorName } from './sponsorName.js';
 
 const MIN_AMOUNT_CENTS = 1;
 const MAX_AMOUNT_CENTS = 10_000_000;
+const SPONSORS_CACHE_TTL_MS = 60_000;
+const SPONSORS_CACHE_MAX_ENTRIES = 8;
 
 let client;
+const sponsorsCache = new Map();
+const sponsorsInFlight = new Map();
+let sponsorsCacheEpoch = 0;
 
 class PaymentStorageError extends Error {
   constructor(message) {
@@ -133,7 +138,39 @@ export async function findOrderForIdentity(orderNo, identity) {
   return matches ? order : null;
 }
 
-export async function listPaidSponsors(limit = 50) {
+function normalizeSponsorsLimit(limit = 50) {
+  const parsed = Math.trunc(Number(limit));
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 50;
+}
+
+function cloneSponsorRows(rows) {
+  if (!Array.isArray(rows)) return [];
+  return rows.map((row) => (row && typeof row === 'object' ? { ...row } : row));
+}
+
+function setCachedSponsors(limitKey, rows) {
+  const now = Date.now();
+  for (const [key, entry] of sponsorsCache) {
+    if (now >= entry.expiresAt) sponsorsCache.delete(key);
+  }
+  if (sponsorsCache.has(limitKey)) sponsorsCache.delete(limitKey);
+  sponsorsCache.set(limitKey, {
+    rows,
+    expiresAt: now + SPONSORS_CACHE_TTL_MS,
+  });
+  while (sponsorsCache.size > SPONSORS_CACHE_MAX_ENTRIES) {
+    const oldestKey = sponsorsCache.keys().next().value;
+    sponsorsCache.delete(oldestKey);
+  }
+}
+
+export function invalidatePaidSponsorsCache() {
+  sponsorsCacheEpoch += 1;
+  sponsorsCache.clear();
+  sponsorsInFlight.clear();
+}
+
+async function fetchPaidSponsorsFromDb(limitKey, epoch) {
   const supabase = await db();
   const result = await supabase
     .from('sponsor_orders')
@@ -141,8 +178,39 @@ export async function listPaidSponsors(limit = 50) {
     .eq('status', 'paid')
     .not('paid_at', 'is', null)
     .order('paid_at', { ascending: false })
-    .limit(limit);
-  return ensureOk(result, '查询赞助名单失败');
+    .limit(limitKey);
+  const rows = cloneSponsorRows(ensureOk(result, '查询赞助名单失败'));
+  if (epoch === sponsorsCacheEpoch) {
+    setCachedSponsors(limitKey, rows);
+  }
+  return rows;
+}
+
+export async function listPaidSponsors(limit = 50) {
+  const limitKey = normalizeSponsorsLimit(limit);
+  const now = Date.now();
+  const cached = sponsorsCache.get(limitKey);
+  if (cached) {
+    if (now < cached.expiresAt) {
+      sponsorsCache.delete(limitKey);
+      sponsorsCache.set(limitKey, cached);
+      return cloneSponsorRows(cached.rows);
+    }
+    sponsorsCache.delete(limitKey);
+  }
+
+  let pending = sponsorsInFlight.get(limitKey);
+  if (!pending) {
+    const epoch = sponsorsCacheEpoch;
+    pending = fetchPaidSponsorsFromDb(limitKey, epoch).finally(() => {
+      if (sponsorsInFlight.get(limitKey) === pending) {
+        sponsorsInFlight.delete(limitKey);
+      }
+    });
+    sponsorsInFlight.set(limitKey, pending);
+  }
+
+  return cloneSponsorRows(await pending);
 }
 
 export async function recordNotifyAndApply(params) {
@@ -207,6 +275,7 @@ export async function recordNotifyAndApply(params) {
     }
     return { ok: false, reason: 'order_already_paid' };
   }
+  invalidatePaidSponsorsCache();
 
   const eventResult = await supabase.from('payment_notify_events').insert({
     notify_key: notifyKey,
@@ -236,7 +305,9 @@ export async function applyTradeQuery(order, trade) {
   }).eq('order_no', order.order_no).eq('status', 'pending').select(
     'order_no, amount_cents, amount_text, status, trade_no, created_at, paid_at',
   ).maybeSingle();
-  return ensureOk(result, '更新查询到的赞助订单失败') || order;
+  const updated = ensureOk(result, '更新查询到的赞助订单失败');
+  if (updated) invalidatePaidSponsorsCache();
+  return updated || order;
 }
 
 /** WeChat Pay notify: verify amount + channel, dedupe, pending→paid. Mirrors recordNotifyAndApply (Alipay). */
@@ -300,6 +371,7 @@ export async function recordWechatNotifyAndApply({ outTradeNo, transactionId, am
     }
     return { ok: false, reason: 'order_already_paid' };
   }
+  invalidatePaidSponsorsCache();
 
   const eventResult = await supabase.from('payment_notify_events').insert({
     notify_key: notifyKey,
@@ -329,7 +401,9 @@ export async function applyWechatTradeQuery(order, trade) {
   }).eq('order_no', order.order_no).eq('status', 'pending').select(
     'order_no, amount_cents, amount_text, status, trade_no, channel, created_at, paid_at',
   ).maybeSingle();
-  return ensureOk(result, '更新查询到的微信赞助订单失败') || order;
+  const updated = ensureOk(result, '更新查询到的微信赞助订单失败');
+  if (updated) invalidatePaidSponsorsCache();
+  return updated || order;
 }
 
 /** Recent orders for one identity (openid or visitor), newest first. */
@@ -347,4 +421,9 @@ export async function listOrdersForIdentity(identity, limit = 20) {
 
 export function isStorageError(error) {
   return error instanceof PaymentStorageError;
+}
+
+export function setOrderServiceClientForTests(value) {
+  client = value;
+  invalidatePaidSponsorsCache();
 }

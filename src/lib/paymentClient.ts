@@ -13,7 +13,7 @@ interface SponsorsResponse {
 }
 
 export async function getSponsors(): Promise<SponsorEntry[]> {
-  const response = await fetch(`${API_BASE}/payments/sponsors`, { credentials: 'include' });
+  const response = await fetch(`${API_BASE}/payments/sponsors`);
   const data = await response.json() as SponsorsResponse;
   if (!response.ok || !data.ok || !data.sponsors) {
     throw new Error(data.message || '无法获取赞助名单');
