@@ -136,7 +136,7 @@ try {
   if (output) await viewer.screenshot({ path: join(output, 'viewer-gallery-saved.png') });
   await page.getByRole('link', { name: '画廊', exact: true }).click();
   await page.getByText('角色：QA VIEWER', { exact: true }).waitFor();
-  assert.ok(reads > readsBefore, 'an already mounted gallery refreshes after save');
+  assert.equal(reads, readsBefore, 'an already mounted gallery updates incrementally after save without refetching');
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('yinghua_gallery_tokens'))['qa-1']), writes[0].deleteToken);
   console.log('PASS exact composite pixels, snapshot metadata, double-click guard, fullscreen shared state, gallery refresh and delete ownership');
 

@@ -3,7 +3,7 @@ import { galleryImageProxyUrl, listGalleryPage, type GalleryPage, type GalleryRo
 export function eligiblePuzzleImages(rows: GalleryRow[]): GalleryRow[] {
   const seen = new Set<string>();
   return rows.filter((row) => {
-    if (typeof row.image_url !== 'string' || !row.image_url.trim() || seen.has(row.image_url)) return false;
+    if (!row || typeof row.image_url !== 'string' || !row.image_url.trim() || seen.has(row.image_url)) return false;
     seen.add(row.image_url);
     return true;
   });
@@ -33,6 +33,7 @@ export function createPuzzleGalleryPool(load = loadPuzzleGallery, now = Date.now
   let pending: Promise<GalleryRow[]> | null = null;
   let loadedAt = 0;
   let generation = 0;
+  const invalidate = () => { generation++; rows = null; pending = null; };
   return {
     async get(): Promise<GalleryRow[]> {
       if (!pending && (!rows || now() - loadedAt >= 120000)) {
@@ -46,7 +47,28 @@ export function createPuzzleGalleryPool(load = loadPuzzleGallery, now = Date.now
       }
       return rows ?? pending!;
     },
-    invalidate() { generation++; rows = null; pending = null; },
+    prepend(row: GalleryRow) {
+      if (rows === null || pending !== null) {
+        invalidate();
+        return;
+      }
+      const [candidate] = eligiblePuzzleImages([row]);
+      if (!candidate) return;
+      const idKey = String(candidate.id);
+      rows = [
+        candidate,
+        ...rows.filter((item) => String(item.id) !== idKey && item.image_url !== candidate.image_url),
+      ];
+    },
+    remove(id: number | string) {
+      if (rows === null || pending !== null) {
+        invalidate();
+        return;
+      }
+      const idKey = String(id);
+      rows = rows.filter((item) => String(item.id) !== idKey);
+    },
+    invalidate,
   };
 }
 

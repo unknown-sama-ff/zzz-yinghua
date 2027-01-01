@@ -42,6 +42,81 @@ export interface GalleryPage {
 /** Rows fetched per gallery page. */
 export const GALLERY_PAGE_SIZE = 60;
 export const GALLERY_SAVED_EVENT = 'yinghua:gallery-saved';
+export const GALLERY_DELETED_EVENT = 'yinghua:gallery-deleted';
+
+function isValidGalleryId(id: unknown): id is number | string {
+  return typeof id === 'number'
+    ? Number.isFinite(id)
+    : typeof id === 'string' && id.trim().length > 0;
+}
+
+/** Validate and normalize a saved row payload carried on `GALLERY_SAVED_EVENT`. */
+export function parseGallerySavedRow(detail: unknown): GalleryRow | null {
+  if (!detail || typeof detail !== 'object') return null;
+  const record = detail as Record<string, unknown>;
+  if (!isValidGalleryId(record.id)) return null;
+  if (typeof record.image_url !== 'string' || !record.image_url.trim()) return null;
+  return {
+    id: record.id,
+    image_url: record.image_url,
+    style: typeof record.style === 'string' ? record.style : '',
+    character_name: typeof record.character_name === 'string' ? record.character_name : '',
+    prompt: typeof record.prompt === 'string' ? record.prompt : '',
+    provider: typeof record.provider === 'string' ? record.provider : '',
+    created_at: typeof record.created_at === 'string' ? record.created_at : '',
+  };
+}
+
+/** Extract a valid deleted row id carried on `GALLERY_DELETED_EVENT`. */
+export function parseGalleryDeletedId(detail: unknown): number | string | null {
+  if (!detail || typeof detail !== 'object') return null;
+  const id = (detail as Record<string, unknown>).id;
+  return isValidGalleryId(id) ? id : null;
+}
+
+/** Prepend a row to the gallery list while deduplicating by `String(id)`. */
+export function prependGalleryRow(rows: GalleryRow[], row: GalleryRow): GalleryRow[] {
+  const idKey = String(row.id);
+  return [row, ...rows.filter((item) => String(item.id) !== idKey)];
+}
+
+/** Remove a deleted row from the gallery list by `String(id)`. */
+export function removeGalleryRow(rows: GalleryRow[], id: number | string): GalleryRow[] {
+  const idKey = String(id);
+  return rows.filter((item) => String(item.id) !== idKey);
+}
+
+/** Append paginated gallery rows while deduplicating by `String(id)`. */
+export function appendUniqueGalleryRows(prev: GalleryRow[], incoming: GalleryRow[]): GalleryRow[] {
+  const seen = new Set(prev.map((item) => String(item.id)));
+  const fresh: GalleryRow[] = [];
+  for (const row of incoming) {
+    const idKey = String(row.id);
+    if (seen.has(idKey)) continue;
+    seen.add(idKey);
+    fresh.push(row);
+  }
+  return fresh.length === 0 ? prev : [...prev, ...fresh];
+}
+
+/**
+ * Decide whether a `GALLERY_SAVED_EVENT` can be applied incrementally or must
+ * fall back to a full refresh (e.g. while an initial/refresh fetch is in flight,
+ * before the first load completed, while an error is active, or without a valid row).
+ */
+export function resolveGallerySavedEvent(
+  detail: unknown,
+  state: { hasLoaded: boolean; fetching: boolean; hasError: boolean },
+): { mode: 'incremental'; row: GalleryRow } | { mode: 'refresh' } {
+  if (!state.hasLoaded || state.fetching || state.hasError) {
+    return { mode: 'refresh' };
+  }
+  const row = parseGallerySavedRow(detail);
+  if (!row) {
+    return { mode: 'refresh' };
+  }
+  return { mode: 'incremental', row };
+}
 
 /**
  * Read a page of the gallery through our own backend.
